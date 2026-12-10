@@ -1,0 +1,89 @@
+import {type Env,run} from './db.ts';
+import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
+import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
+import {authPage,setupPage,dashboard,errorPage,css,script} from './ui.ts';
+const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
+const respond=(body:string|null,status=200,type='text/html; charset=utf-8',extra:Record<string,string>={})=>new Response(body,{status,headers:{...headers,'content-type':type,...extra}});
+const json=(body:unknown,status=200)=>respond(JSON.stringify(body),status,'application/json; charset=utf-8');
+const redirect=(path:string,extra:Record<string,string>={})=>respond(null,303,'text/plain',{'location':path,...extra});
+const error=(message:string,status=400)=>respond(errorPage(message),status);
+class BadInput extends Error{}
+async function input(req:Request):Promise<Record<string,unknown>>{
+ const type=(req.headers.get('content-type')??'').split(';')[0].toLowerCase();
+ if(!['application/json','application/x-www-form-urlencoded'].includes(type))throw new BadInput('Unsupported content type');
+ const reader=req.body?.getReader();if(!reader)throw new BadInput('Missing body');
+ const chunks:Uint8Array[]=[];let n=0;
+ try{while(true){const r=await reader.read();if(r.done)break;n+=r.value.length;if(n>8192){void reader.cancel().catch(()=>{});throw new BadInput('Request too large')}chunks.push(r.value)}}finally{reader.releaseLock()}
+ const bytes=new Uint8Array(n);let i=0;for(const c of chunks){bytes.set(c,i);i+=c.length}
+ const text=new TextDecoder().decode(bytes);
+ try{
+  if(type==='application/json'){const v=JSON.parse(text);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}
+  const p=new URLSearchParams(text),out:Record<string,unknown>=Object.create(null);
+  for(const [k,v] of p){if(Object.hasOwn(out,k))throw Error();out[k]=v}return out;
+ }catch{throw new BadInput('Invalid request')}
+}
+const pathFor=(page:string,w:string,p:string)=>'/'+page+'?w='+w+'&p='+p;
+export async function handle(req:Request,env:Env):Promise<Response>{
+ const url=new URL(req.url),path=url.pathname,method=req.method;
+ if(method==='GET'&&path==='/assets/app.css')return respond(css,200,'text/css; charset=utf-8');
+ if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
+ if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'foundation',monitoring:false});
+ if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
+ try{
+  if(method==='POST'&&!sameOrigin(req))return error('Origin not allowed',403);
+  if(method==='POST'&&['/auth/login','/auth/register'].includes(path)){
+   const signup=path.endsWith('register'),r=await authenticate(req,env,await input(req),signup);
+   if('token'in r)return redirect('/overview',{'set-cookie':cookie(r.token)});
+   return respond(authPage(signup,signupEnabled(env),r.error),r.status);
+  }
+  const user=await session(req,env);
+  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env)));
+  if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
+  if(method==='POST'&&path==='/auth/logout'){
+   await run(env.DB,'DELETE FROM sessions WHERE hash=?',user.hash);return redirect('/login',{'set-cookie':cookie('',0)});
+  }
+  if(method==='POST'&&path==='/workspaces'){
+   const b=await input(req),name=nameOf(b.name);if(!name)return error('Invalid workspace name');
+   const r=await createWorkspace(env.DB,user.id,name);return redirect(pathFor('overview',r.id,r.project));
+  }
+  const workspaces=await listWorkspaces(env.DB,user.id);
+  if(method==='GET'&&path==='/api/workspaces')return json({workspaces});
+  if(method==='GET'&&path==='/setup')return respond(setupPage());
+  const b=method==='POST'?await input(req):null;
+  const w=b?.w??url.searchParams.get('w')??workspaces[0]?.id;
+  if(!w&&!workspaces.length&&method==='GET')return redirect('/setup');
+  if(!idValid(w))return error('Workspace not found',404);
+  const workspace=workspaces.find(x=>x.id===w);if(!workspace)return error('Workspace not found',404);
+  const projects=await listProjects(env.DB,user.id,w);
+  const p=b?.p??url.searchParams.get('p')??projects[0]?.id;
+  if(!idValid(p))return error('Project not found',404);
+  const project=await projectScope(env.DB,user.id,w,p);if(!project)return error('Project not found',404);
+  if(method==='POST'){
+   if(!b)return error('Invalid request');
+   if(path==='/projects'){
+    if(!canManage(project.role))return error('Forbidden',403);
+    const name=nameOf(b.name);if(!name)return error('Invalid project name');
+    const id=await createProject(env.DB,user.id,w,name);return id?redirect(pathFor('settings',w,id)):error('Forbidden',403);
+   }
+   if(path==='/monitors'){
+    if(!canEdit(project.role))return error('Forbidden',403);
+    const draft=draftOf(b);if(!draft)return error('Invalid monitor configuration');
+    const id=await createDraft(env.DB,user.id,w,p,draft);return id?redirect(pathFor('monitors',w,p)):error('Forbidden',403);
+   }
+   if(path==='/monitors/delete'){
+    if(!canEdit(project.role))return error('Forbidden',403);
+    if(!idValid(b.id)||!await deleteDraft(env.DB,user.id,w,p,b.id))return error('Draft not found',404);
+    return redirect(pathFor('monitors',w,p));
+   }
+  }
+  if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects'].includes(path)){
+   if(path==='/api/projects')return json({projects});
+   const monitors=await listMonitors(env.DB,user.id,w,p);
+   if(path==='/api/monitors')return json({monitors,monitoring:false});
+   if(!url.searchParams.has('w')||!url.searchParams.has('p'))return redirect(pathFor(path.slice(1),w,p));
+   return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors));
+  }
+  return error('Not found',404);
+ }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
+}
+export default {fetch:handle};

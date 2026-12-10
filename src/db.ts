@@ -1,0 +1,19 @@
+export interface Result<T=Record<string,unknown>> { success:boolean; results:T[]; meta?:{changes?:number} }
+export interface Statement {
+ bind(...values:(string|number|null)[]):Statement;
+ first<T=Record<string,unknown>>():Promise<T|null>;
+ all<T=Record<string,unknown>>():Promise<Result<T>>;
+ run():Promise<Result>;
+}
+export interface Database { prepare(sql:string):Statement; batch(statements:Statement[]):Promise<Result[]> }
+export interface Env { DB:Database; AUTH_PEPPER?:string; SIGNUP_CODE?:string }
+export const stmt=(db:Database,sql:string,...args:(string|number|null)[])=>db.prepare(sql).bind(...args);
+export async function all<T>(db:Database,sql:string,...args:(string|number|null)[]):Promise<T[]>{
+ const r=await stmt(db,sql,...args).all<T>();if(!r.success)throw Error('Database operation failed');return r.results;
+}
+export async function run(db:Database,sql:string,...args:(string|number|null)[]){
+ const r=await stmt(db,sql,...args).run();if(!r.success)throw Error('Database operation failed');return r;
+}
+export async function batch(db:Database,statements:Statement[]){
+ const r=await db.batch(statements);if(r.some(x=>!x.success))throw Error('Database batch failed');return r;
+}

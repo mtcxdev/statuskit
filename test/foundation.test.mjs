@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -504,4 +504,76 @@ test('GitHub issues are attempted once, and only for opening events',async()=>{
  db.prepare('UPDATE incidents SET resolved_at=?').run(n+1);const [recovery]=await claimAlerts(env.DB,n+200);
  await deliver(env,recovery,async()=>{calls++;throw Error('must not send')});
  assert.equal(calls,1);assert.equal(db.prepare('SELECT last_code FROM alert_deliveries WHERE id=?').get(recovery.id).last_code,'github_open_only');
+});
+
+async function pushEnvironment(){
+ const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const jwk=await crypto.subtle.exportKey('jwk',pair.privateKey);
+ return {...fixture({PUSH_ENABLED:'true',ALERTS_ENABLED:'true',PUSH_SUBJECT:'mailto:ops@example.test',PUSH_VAPID_JWK:JSON.stringify(jwk)}),pair};
+}
+const pushEndpoint='https://fcm.googleapis.com/fcm/send/abcdefghijklmnopqrstuv:APA91b0123456789';
+test('PWA assets are public on console host, valid PNGs and no-cache worker',async()=>{
+ const {env}=fixture({STATUS_DOMAINS:'{"status.example.com":"news-test"}'});
+ const m=await get(env,'/manifest.webmanifest');assert.equal(m.status,200);assert.match(m.headers.get('content-type'),/manifest/);const manifest=await m.json();assert.equal(manifest.start_url,'/overview');assert.equal(manifest.display,'standalone');
+ const {inflateSync}=await import('node:zlib');
+ for(const size of [192,512]){
+  const r=await get(env,'/assets/icon-'+size+'.png');assert.equal(r.status,200);
+  const data=Buffer.from(await r.arrayBuffer());assert.deepEqual([...data.subarray(0,8)],[137,80,78,71,13,10,26,10]);assert.equal(data.readUInt32BE(16),size);assert.equal(data.readUInt32BE(20),size);
+  let offset=8,idat=[];while(offset<data.length){const len=data.readUInt32BE(offset),type=data.toString('ascii',offset+4,offset+8);if(type==='IDAT')idat.push(data.subarray(offset+8,offset+8+len));offset+=12+len}
+  assert.equal(inflateSync(Buffer.concat(idat)).length,(size/8+1)*size);
+ }
+ const sw=await get(env,'/sw.js');assert.equal(sw.headers.get('cache-control'),'no-store');const js=await sw.text();new vm.Script(js);assert.ok(!js.includes('caches.open'));assert.match(js,/cache:'no-store'/);assert.match(js,/showNotification/);
+ const client=await (await get(env,'/assets/push.js')).text();new vm.Script(client);
+ assert.equal((await handle(new Request('https://status.example.com/sw.js'),env)).status,404);
+ assert.equal((await get(env,'/api/push')).status,401);
+});
+test('push subscriptions require valid session, approved endpoint and same-project membership',async()=>{
+ const {env,db}=await pushEnvironment(),c=await register(env,'a@example.test'),other=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,c),t=await workspace(env,other);
+ assert.equal((await post(env,'/api/push/subscribe',{...s,endpoint:'https://evil.example/push'},c)).status,409);
+ assert.equal((await post(env,'/api/push/subscribe',{...t,endpoint:pushEndpoint},c)).status,404);
+ assert.equal((await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c,{origin:'https://evil.example'})).status,403);
+ assert.equal((await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c)).status,200);
+ const status=await (await get(env,'/api/push',c)).json();assert.equal(status.project_id,s.p);assert.equal(status.available,true);assert.ok(!JSON.stringify(status).includes(pushEndpoint));
+ assert.equal((await post(env,'/api/push/subscribe',{...t,endpoint:pushEndpoint},other)).status,409);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,1);
+ assert.equal((await post(env,'/api/push/unsubscribe',{},other)).status,200);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,1);
+ assert.equal((await post(env,'/api/push/unsubscribe',{},c)).status,200);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,0);
+});
+test('push signals coalesce, use valid VAPID and contain no event payload',async()=>{
+ const {env,db,pair}=await pushEnvironment(),c=await register(env),s=await workspace(env,c);
+ await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c);await post(env,'/monitors',draft(s),c);const mid=db.prepare('SELECT id FROM monitors').get().id,now=Date.now();
+ db.prepare('INSERT INTO incidents(id,monitor_id,opened_at,reason) VALUES (?,?,?,?)').run('test-incident',mid,now,'private cause');
+ db.prepare('UPDATE incidents SET resolved_at=?').run(now+1);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,1);
+ const {claimPush,deliverPush,pushConfig}=await import('../src/push.ts');const [job]=await claimPush(env,Date.now()+100),config=await pushConfig(env);
+ let sent=0;await deliverPush(env,job,config,async(u,i)=>{
+  sent++;assert.equal(u,pushEndpoint);assert.equal(i.redirect,'manual');assert.equal(i.body,undefined);const headers=new Headers(i.headers);assert.equal(headers.get('ttl'),'300');
+  const m=/^vapid t=([A-Za-z0-9_.-]+), k=([A-Za-z0-9_-]+)$/.exec(headers.get('authorization'));assert.ok(m);assert.equal(m[2],config.publicKey);
+  const [h,p,sig]=m[1].split('.');assert.equal(JSON.parse(Buffer.from(h,'base64url')).alg,'ES256');const claims=JSON.parse(Buffer.from(p,'base64url'));assert.equal(claims.aud,'https://fcm.googleapis.com');assert.equal(claims.sub,'mailto:ops@example.test');assert.ok(claims.exp>Date.now()/1000&&claims.exp<Date.now()/1000+3601);
+  assert.equal(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},pair.publicKey,Buffer.from(sig,'base64url'),new TextEncoder().encode(h+'.'+p)),true);
+  return new Response(null,{status:201});
+ });
+ assert.equal(sent,1);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,0);
+});
+test('push retries transient failures, removes dead endpoints and respects revoked sessions',async()=>{
+ const {env,db}=await pushEnvironment(),c=await register(env),s=await workspace(env,c);await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c);await post(env,'/monitors',draft(s),c);const mid=db.prepare('SELECT id FROM monitors').get().id;
+ const now=Date.now();db.prepare('INSERT INTO incidents(id,monitor_id,opened_at,reason) VALUES (?,?,?,?)').run('test-incident',mid,now,'failure');
+ const {claimPush,deliverPush,pushConfig}=await import('../src/push.ts'),config=await pushConfig(env);
+ let [j]=await claimPush(env,Date.now()+100);await deliverPush(env,j,config,async()=>new Response(null,{status:503}));
+ let row=db.prepare('SELECT * FROM push_jobs').get();assert.equal(row.attempts,1);assert.equal(row.lease,null);assert.ok(row.due_at>now);
+ [j]=await claimPush(env,row.due_at+1);await deliverPush(env,j,config,async()=>new Response(null,{status:410}));
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,0);
+ await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c);
+ db.prepare('UPDATE incidents SET resolved_at=?').run(Date.now());[j]=await claimPush(env,Date.now()+100);
+ await post(env,'/auth/logout',{},c);
+ await deliverPush(env,j,config,async()=>{assert.fail('revoked session must not send')});
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,0);
+});
+test('push queue respects disabled routing, expiry, and project changes',async()=>{
+ const {env,db}=await pushEnvironment(),c=await register(env),s=await workspace(env,c);await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c);await post(env,'/monitors',draft(s),c);const mid=db.prepare('SELECT id FROM monitors').get().id;
+ db.prepare("UPDATE monitors SET routing_mode='none'").run();db.prepare('INSERT INTO incidents(id,monitor_id,opened_at,reason) VALUES (?,?,?,?)').run('test-incident',mid,Date.now(),'failure');assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,0);
+ db.prepare("UPDATE monitors SET routing_mode='all'").run();db.prepare('UPDATE incidents SET resolved_at=?').run(Date.now());assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,1);
+ const t=await workspace(env,c,'Other');await post(env,'/api/push/subscribe',{...t,endpoint:pushEndpoint},c);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,0);
+ assert.equal(db.prepare('SELECT project_id FROM push_devices').get().project_id,t.p);
+ db.prepare('UPDATE sessions SET expires_at=0').run();const {claimPush}=await import('../src/push.ts');assert.deepEqual(await claimPush(env),[]);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,0);
 });

@@ -30,3 +30,5 @@
 - Checkpoint 7A: bounded HTTP workflows, header/body/JSON assertions and observed-check error budgets.
 
 - Checkpoint 7B: scoped LogStream/GitHub integration adapters, transactional entity audit history and objective transition delivery queue.
+
+- Checkpoint 7C: bounded JSON Schema assertions, network-only PWA and session-scoped generic Web Push signals.

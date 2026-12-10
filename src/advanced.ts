@@ -1,9 +1,10 @@
+import {validSchema,matchesSchema} from './json-schema.ts';
 import {stmt,type Database,type Env} from './db.ts';
 import type {CheckResult} from './checks.ts';
 import type {Fetcher} from './adapters.ts';
 type Approved=(url:string,env:Env)=>string|null;
 type Scalar=string|number|boolean|null;
-type Rule={kind:'contains'|'not_contains';value:string}|{kind:'header';name:string;value:string}|{kind:'json_exists';path:string}|{kind:'json_equals';path:string;value:Scalar}|{kind:'json_type';path:string;value:string};
+type Rule={kind:'contains'|'not_contains';value:string}|{kind:'header';name:string;value:string}|{kind:'json_exists';path:string}|{kind:'json_equals';path:string;value:Scalar}|{kind:'json_type';path:string;value:string}|{kind:'json_schema';path:string;schema:boolean|Record<string,unknown>};
 export interface Step {url:string;method:'GET'|'HEAD';statuses:number[];assertions:Rule[]}
 const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const only=(o:Record<string,unknown>,ks:string[])=>Object.keys(o).every(k=>ks.includes(k));
@@ -15,6 +16,7 @@ function ruleOf(v:unknown):Rule|null{
  if((v.kind==='contains'||v.kind==='not_contains')&&only(v,['kind','value'])&&text(v.value))return {kind:v.kind,value:v.value};
  if(v.kind==='header'&&only(v,['kind','name','value'])&&typeof v.name==='string'&&/^(content-type|cache-control|content-language|x-[a-z0-9-]{1,64})$/.test(v.name)&&text(v.value))return {kind:v.kind,name:v.name,value:v.value};
  if(!pathOf(v.path))return null;
+ if(v.kind==='json_schema'&&only(v,['kind','path','schema'])&&validSchema(v.schema))return {kind:v.kind,path:v.path,schema:v.schema};
  if(v.kind==='json_exists'&&only(v,['kind','path']))return {kind:v.kind,path:v.path};
  if(v.kind==='json_equals'&&only(v,['kind','path','value'])&&scalar(v.value))return {kind:v.kind,path:v.path,value:v.value};
  if(v.kind==='json_type'&&only(v,['kind','path','value'])&&typeof v.value==='string'&&['object','array','string','number','boolean','null'].includes(v.value))return {kind:v.kind,path:v.path,value:v.value};
@@ -68,9 +70,10 @@ export async function runPlan(plan:Step[],keyword:string,fetcher:Fetcher,signal:
   for(const a of body){
    if(a.kind==='contains'||a.kind==='not_contains'){
     if(value.includes(a.value)!==(a.kind==='contains'))return result('down',prefix+'body_mismatch');
-   }else if(a.kind==='json_exists'||a.kind==='json_equals'||a.kind==='json_type'){
+   }else if(a.kind==='json_exists'||a.kind==='json_equals'||a.kind==='json_type'||a.kind==='json_schema'){
     if(!parsed){try{data=JSON.parse(value);parsed=true}catch{return result('down',prefix+'invalid_json')}}
     const p=pointer(data,a.path);
+    if(a.kind==='json_schema'&&(!p.found||!matchesSchema(p.value,a.schema)))return result('down',prefix+'schema_mismatch');
     if(!p.found||a.kind==='json_equals'&&p.value!==a.value||a.kind==='json_type'&&kindOf(p.value)!==a.value)return result('down',prefix+'json_mismatch');
    }
   }

@@ -1,3 +1,5 @@
+import {deviceStatus,subscribeDevice,unsubscribeDevice,pushTick} from './push.ts';
+import {manifest,serviceWorker,pushClient,appIcon} from './pwa.ts';
 import {auditEvents,pruneAudit} from './audit.ts';
 import {setSloAlerts,sloTick,sloDeliveries} from './slo-alerts.ts';
 import {advanced,savePlan,saveSlo,sloReport} from './advanced.ts';
@@ -21,7 +23,7 @@ import {type Env,run} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
 import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
-const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
+const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
 const respond=(body:string|null,status=200,type='text/html; charset=utf-8',extra:Record<string,string>={})=>new Response(body,{status,headers:{...headers,'content-type':type,...extra}});
 const json=(body:unknown,status=200)=>respond(JSON.stringify(body),status,'application/json; charset=utf-8');
 const redirect=(path:string,extra:Record<string,string>={})=>respond(null,303,'text/plain',{'location':path,...extra});
@@ -52,6 +54,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe)$/.test(path))path=root+path;
   if(path!=='/assets/status.css'&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
+ if(method==='GET'&&path==='/manifest.webmanifest')return respond(manifest,200,'application/manifest+json; charset=utf-8');
+ if(method==='GET'&&path==='/sw.js')return respond(serviceWorker,200,'text/javascript; charset=utf-8',{'service-worker-allowed':'/'});
+ if(method==='GET'&&path==='/assets/push.js')return respond(pushClient,200,'text/javascript; charset=utf-8');
+ if(method==='GET'&&(path==='/assets/icon-192.png'||path==='/assets/icon-512.png'))return new Response(appIcon(path.includes('192')?'192':'512'),{headers:{...headers,'content-type':'image/png'}});
  if(method==='GET'&&path==='/assets/app.css')return respond(css,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
  if(method==='GET'&&path==='/assets/status.css')return respond(publicCss,200,'text/css; charset=utf-8');
@@ -96,6 +102,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   const user=await session(req,env);
   if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env)));
   if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
+  if(method==='GET'&&path==='/api/push')return json(await deviceStatus(env,user));
+  if(method==='POST'&&path==='/api/push/unsubscribe'){
+   await unsubscribeDevice(env,user);return json({ok:true});
+  }
   if(method==='POST'&&path==='/auth/logout'){
    await run(env.DB,'DELETE FROM sessions WHERE hash=?',user.hash);return redirect('/login',{'set-cookie':cookie('',0)});
   }
@@ -132,6 +142,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   const project=await projectScope(env.DB,user.id,w,p);if(!project)return error('Project not found',404);
   if(method==='POST'){
    if(!b)return error('Invalid request');
+   if(path==='/api/push/subscribe')return await subscribeDevice(env,user,w,p,b.endpoint)?json({ok:true}):json({error:'Subscription unavailable'},409);
    if(path.startsWith('/incidents/')||path.startsWith('/policies/')||path.startsWith('/maintenance/')||path.startsWith('/alerting/')){
     if(!canEdit(project.role))return error('Forbidden',403);
     const id=b.id,action=path.split('/').at(-1);
@@ -263,6 +274,6 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);
- }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit|api_key_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
+ }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit|api_key_limit|push_device_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env),cleanKeys(env.DB),sloTick(env),pruneAudit(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env),cleanKeys(env.DB),sloTick(env),pruneAudit(env.DB),pushTick(env)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

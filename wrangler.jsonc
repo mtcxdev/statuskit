@@ -28,6 +28,8 @@
     "ALERTS_ENABLED": "false",
     "STATUS_DOMAINS": "{}",
     "STATUS_ORIGIN": "",
-    "STATUS_MAIL_FROM": ""
+    "STATUS_MAIL_FROM": "",
+    "PUSH_ENABLED": "false",
+    "PUSH_SUBJECT": ""
   }
 }

@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {rangeOf,filterOf,paginate,buckets,metrics,startOf} from '../src/analytics.ts';
+import {chartPanel,stateTag,monitorTable} from '../src/analytics-ui.ts';
+const now=Date.UTC(2026,11,10,12,30),hour=3600000;
+const row=(t,up=0,down=0,unknown=0,sum=0,count=0)=>({hour:t,up,down,unknown,latency_sum:sum,latency_count:count});
+test('date range validation',()=>{for(const d of [1,7,30,90])assert.equal(rangeOf(String(d)),d);for(const v of ['0','2','Infinity','-1','foo',null])assert.equal(rangeOf(v),7)});
+test('range boundaries use UTC and include current partial bucket',()=>{assert.equal(startOf(1,now),Date.UTC(2026,11,9,13));assert.equal(startOf(7,now),Date.UTC(2026,11,4));assert.equal(buckets([],90,now).length,90);assert.equal(buckets([],1,now).length,24)});
+test('weighted latency and unknown exclusion',()=>{const m=metrics([row(now,1,1,7,100,1),row(now,9,0,0,1800,9)]);assert.equal(m.success,1000/11);assert.equal(m.latency,190);assert.equal(m.unknown,7);assert.equal(metrics([row(now,0,0,7)]).success,null);assert.equal(metrics([]).latency,null)});
+test('missing daily buckets retain zero observations',()=>{const b=buckets([row(Date.UTC(2026,11,4,5),2,0,0,20,2),row(Date.UTC(2026,11,4,10),1,1,0,30,1),row(Date.UTC(2026,11,3,5),99)],7,now);assert.equal(b.length,7);assert.equal(b[0].up,3);assert.equal(b[0].down,1);assert.equal(b[1].up,0);assert.equal(metrics(b).latency,50/3)});
+test('chart has separate paths across unmeasured buckets',()=>{const start=startOf(1,now),html=chartPanel([row(start,1,0,0,100,1),row(start+2*hour,1,0,0,200,1)],1,now);const path=html.match(/class="chart-path" d="([^"]*)"/)[1];assert.equal((path.match(/ M/g)??[]).length,2);assert.ok(!path.includes(' L'));assert.match(html,/cell-empty/)});
+test('empty chart is not a zero latency chart',()=>{const html=chartPanel([],7,now);assert.match(html,/No measured successful network checks/);assert.ok(!html.includes('class="chart-path"'))});
+test('filter normalization and pagination',()=>{const items=Array.from({length:45},(_,i)=>({name:'API '+i,type:'http',target:'https://example.com/',state:i%2?'up':'down'}));const f=filterOf(new URLSearchParams('q=API&state=down&page=99'));const p=paginate(items,f);assert.equal(p.total,23);assert.equal(p.page,2);assert.equal(p.items.length,3);assert.equal(filterOf(new URLSearchParams('state=other&page=-1')).state,'all')});
+test('chart and state UI escape untrusted names',()=>{const f=filterOf(new URLSearchParams('q=%3Cscript%3E'));const items=[{id:'x',name:'<script>',type:'http',target:'https://example.com/',state:'up',interval_seconds:60}];const p=paginate(items,f);const html=monitorTable(p.items,f,p,'w','p');assert.ok(!html.includes('<script>'));assert.match(html,/&lt;script&gt;/);assert.ok(!stateTag('"><script>').includes('<script>'))});

@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 3B: incident workflows and expanded alerting**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 4A: dashboard and historical analytics**, with monitoring disabled by default.
 
 ## Implemented
 
@@ -120,3 +120,7 @@ Additional destination kinds in ALERT_DESTINATIONS (each entry also requires pro
 | email | from, to, api_key (Resend; verified sender and authorized account required) |
 
 Keep all provider credentials in the Worker secret. Resend is an optional external email provider, not required infrastructure. Provider HTTP acceptance does not guarantee downstream delivery; Telegram/Lark successful HTTP responses also require an application-level success acknowledgement. Provider rejection is terminal. Signed Lark, APNs, browser push, native Cloudflare email and provider-specific retry headers remain pending. No live messages are sent by tests. Configuration UI is intentionally initial, with UTC-minute fields and comma-separated IDs pending dashboard refinement.
+
+## Checkpoint 4A: dashboard and historical analytics
+
+Overview and monitor inspection now use persistent hourly aggregates, with 24h/7d/30d/90d ranges (24 UTC hourly buckets or 7/30/90 UTC calendar-day buckets including the current partial bucket). Observed success excludes unknown results; latency is a weighted mean across successful measured checks. Empty buckets remain empty, and charts do not connect across missing latency buckets. Recent raw observations remain independent of the selected date range. Monitor list search covers name/type/target and supports state filters and 20-row pagination. Monitor detail offers activation, pause and draft deletion, and editing name, interval and timeout while paused or draft. Type and target are fixed to protect historical identity. Workspace/project administrators can rename their scopes. Existing authentication and permissions are preserved. These are server-rendered pages with no new client runtime dependency. Account recovery, team invitations, broader editing/deletion, and browser-based responsive/visual verification remain pending for subsequent work.

@@ -46,3 +46,44 @@ test('draft create/list/delete never executes checks',async()=>{const {env}=fixt
 test('HTML injection escaped and unknown uptime not fabricated',async()=>{const {env}=fixture(),c=await register(env),s=await workspace(env,c,'<script>alert(1)</script>');const r=await get(env,'/overview'+qs(s),c),html=await r.text();assert.ok(!html.includes('<script>alert(1)</script>'));assert.match(html,/&lt;script&gt;/);assert.match(html,/No checks collected/);assert.equal(r.headers.get('cache-control'),'no-store');assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/)});
 test('body limit and duplicate form fields',async()=>{const {env}=fixture();assert.equal((await post(env,'/auth/login',{email:'a'.repeat(9000)})).status,400);const r=await handle(new Request(url+'/auth/login',{method:'POST',headers:{origin:url,'content-type':'application/x-www-form-urlencoded'},body:'email=a&email=b'}),env);assert.equal(r.status,400)});
 test('workspace limit is enforced at database layer',async()=>{const {env,db}=fixture(),c=await register(env);for(let i=0;i<20;i++)await workspace(env,c,'W'+i);assert.equal((await post(env,'/workspaces',{name:'Extra'},c)).status,409);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM projects').get().n,20)});
+
+test('monitor search, state filter and pagination via authenticated pages',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c);
+ for(let i=0;i<24;i++)assert.equal((await post(env,'/monitors',draft(s,{name:'API '+i}),c)).status,303);
+ const r=await get(env,'/monitors'+qs({...s,q:'API',page:'2',state:'draft'}),c),html=await r.text();
+ assert.equal(r.status,200);assert.match(html,/24 results/);assert.match(html,/Page 2 of 2/);assert.equal((html.match(/class="monitor-name"/g)??[]).length,4);
+ const empty=await get(env,'/monitors'+qs({...s,state:'down'}),c);assert.match(await empty.text(),/No matching monitors/);
+});
+test('monitor detail, edit safety and scope rename',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c);
+ assert.equal((await post(env,'/monitors',draft(s),c)).status,303);
+ const m=db.prepare('SELECT * FROM monitors').get(),params={...s,id:m.id};
+ const detail=await get(env,'/checks'+qs({...params,days:'30'}),c);assert.equal(detail.status,200);const html=await detail.text();assert.match(html,/Recent checks/);assert.match(html,/Edit configuration/);assert.match(html,/aria-current="page" href="[^"]*days=30/);
+ const body={...params,name:'Renamed API',type:m.type,target:m.target,interval_seconds:120,timeout_ms:5000};
+ assert.equal((await post(env,'/monitors/edit',body,c)).status,303);assert.equal(db.prepare('SELECT name FROM monitors').get().name,'Renamed API');
+ assert.equal((await post(env,'/monitors/edit',{...body,target:'https://other.example.com/'},c)).status,409);
+ db.exec("UPDATE monitors SET state='up'");
+ assert.equal((await post(env,'/monitors/edit',body,c)).status,409);
+ assert.equal((await post(env,'/settings/rename',{...s,kind:'workspace',name:'Renamed workspace'},c)).status,303);
+ assert.equal((await post(env,'/settings/rename',{...s,kind:'project',name:'Renamed project'},c)).status,303);
+ assert.equal(db.prepare('SELECT name FROM workspaces').get().name,'Renamed workspace');
+ assert.equal(db.prepare('SELECT name FROM projects').get().name,'Renamed project');
+});
+test('detail and edits enforce tenant and viewer access',async()=>{
+ const {env,db}=fixture();const c=await register(env,'a@example.test','192.0.2.1'),v=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,c);
+ assert.equal((await post(env,'/monitors',draft(s),c)).status,303);
+ const m=db.prepare('SELECT * FROM monitors').get(),params={...s,id:m.id},body={...params,name:'Other',type:m.type,target:m.target,interval_seconds:60,timeout_ms:1000};
+ assert.equal((await get(env,'/checks'+qs(params),v)).status,404);
+ const user=db.prepare("SELECT id FROM users WHERE email='b@example.test'").get().id;db.prepare("INSERT INTO memberships VALUES (?,?,'viewer')").run(s.w,user);
+ const detail=await get(env,'/checks'+qs(params),v);assert.equal(detail.status,200);assert.ok(!(await detail.text()).includes('Edit configuration'));
+ assert.equal((await post(env,'/monitors/edit',body,v)).status,403);
+ assert.equal((await post(env,'/settings/rename',{...s,kind:'project',name:'Other'},v)).status,403);
+});
+test('overview charts use rollups and no fabricated uptime',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c);assert.equal((await post(env,'/monitors',draft(s),c)).status,303);
+ const m=db.prepare('SELECT id FROM monitors').get().id,now=Date.now();
+ const insert=db.prepare('INSERT INTO check_hourly VALUES (?,?,?,?,?,?,?)');
+ insert.run(m,Math.floor(now/3600000)*3600000,3,1,5,600,3);
+ const res=await get(env,'/overview'+qs({...s,days:'1'}),c),html=await res.text();
+ assert.equal(res.status,200);assert.match(html,/75\.00%/);assert.match(html,/200 ms/);assert.match(html,/5 unknown/);assert.match(html,/cell-empty/);
+});

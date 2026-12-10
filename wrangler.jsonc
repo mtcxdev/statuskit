@@ -24,6 +24,7 @@
     "PROBE_URL": "",
     "MCP_PROTOCOL": "2025-11-25",
     "REGION_PROBES": "{}",
-    "REGION_RULES": "[]"
+    "REGION_RULES": "[]",
+    "ALERTS_ENABLED": "false"
   }
 }

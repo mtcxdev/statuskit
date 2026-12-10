@@ -6,7 +6,7 @@ The baseline is the open-source features documented in [OpenUptime](https://gith
 | --- | --- | --- |
 | 1 | D1 foundation, accounts, workspace/project model, role enforcement, onboarding, draft monitors, dashboard shell | Implemented, runtime review pending |
 | 2 | Scheduler, atomic leases, check state, HTTP/DNS/heartbeat, history and rollups; then TCP/WebSocket/database/RPC/domain/MCP adapters, TLS and regional probes | Initial 13 adapter types implemented (six via trusted probe), D1 leases, raw history, hourly rollups and configured regional quorum; MCP schema drift, unrestricted target safety, HTTP regional checks and scaling pending |
-| 3 | Automated incidents, acknowledgements, assignment, postmortems, maintenance, dependency suppression, notification adapters/retries/escalation | Planned |
+| 3 | Automated incidents, acknowledgements, assignment, postmortems, maintenance, dependency suppression, notification adapters/retries/escalation | Partial: automatic lifecycle, acknowledgement, notes/postmortems, policies, maintenance, single-level dependencies and webhook/Slack/Discord retry queue; assignment, escalation and remaining adapters pending |
 | 4 | Monitor details, latency/availability charts, responsive dashboard, search, full CRUD, team invites and account security | Planned |
 | 5 | Public status page templates, branding, custom domains, subscriber confirmation/unsubscribe, RSS/Atom, calendar, JSON, badges and embeds | Planned |
 | 6 | Scoped REST API keys, MCP OAuth and tools, import preview/export, configuration as code | Planned |

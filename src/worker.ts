@@ -1,3 +1,5 @@
+import {incidents,incidentAction,timeline,policy,policies,maintenance,windows,cancelMaintenance} from './incidents.ts';
+import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,destinations} from './alerts.ts';
 import {hourly} from './rollups.ts';
 import {activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
 import {type Env,run} from './db.ts';
@@ -63,6 +65,23 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   const project=await projectScope(env.DB,user.id,w,p);if(!project)return error('Project not found',404);
   if(method==='POST'){
    if(!b)return error('Invalid request');
+   if(path.startsWith('/incidents/')||path.startsWith('/policies/')||path.startsWith('/maintenance/')||path.startsWith('/alerting/')){
+    if(!canEdit(project.role))return error('Forbidden',403);
+    const id=b.id,action=path.split('/').at(-1);
+    let ok=false,back='incidents';
+    if(path==='/policies/save'&&idValid(id))ok=await policy(env.DB,user.id,w,p,id,b);
+    else if(path==='/maintenance/create'&&idValid(id))ok=await maintenance(env.DB,user.id,w,p,id,b);
+    else if(path==='/maintenance/cancel'&&idValid(id))ok=await cancelMaintenance(env.DB,user.id,w,p,id);
+    else if(path.startsWith('/incidents/')&&idValid(id)&&action)ok=await incidentAction(env.DB,user.id,w,p,id,action,b);
+    else if(path.startsWith('/alerting/')){
+     if(!canManage(project.role))return error('Forbidden',403);
+     back='alerting';
+     if(action==='create')ok=await addChannel(env,user.id,w,p,b);
+     else if(action==='disable'&&idValid(id))ok=await disableChannel(env.DB,user.id,w,p,id);
+     else if(action==='enable'&&idValid(id))ok=await enableChannel(env.DB,user.id,w,p,id);
+    }
+    return ok?redirect(pathFor(back,w,p)):error('Action unavailable or invalid',409);
+   }
    if(path==='/projects'){
     if(!canManage(project.role))return error('Forbidden',403);
     const name=nameOf(b.name);if(!name)return error('Invalid project name');
@@ -87,6 +106,15 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     return redirect(pathFor('monitors',w,p));
    }
   }
+  if(method==='GET'&&['/incidents','/alerting','/api/incidents','/api/incident-events','/api/alerting'].includes(path)){
+   const rows=await incidents(env.DB,user.id,w,p);
+   if(path==='/api/incidents')return json({items:rows});
+   if(path==='/api/incident-events'){const id=url.searchParams.get('id');if(!idValid(id)||!rows.some(x=>x.id===id))return error('Incident not found',404);return json({items:await timeline(env.DB,user.id,w,p,id)});}
+   const data=path==='/incidents'?{incidents:rows,policies:await policies(env.DB,user.id,w,p),windows:await windows(env.DB,user.id,w,p)}:{channels:await channels(env.DB,user.id,w,p),deliveries:await deliveries(env.DB,user.id,w,p),destinations:canManage(project.role)?destinations(env,p):[]};
+   if(path==='/api/alerting')return json(data);
+   const monitors=await listMonitors(env.DB,user.id,w,p);
+   return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env),data));
+  }
   if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly'].includes(path)){
    if(path==='/api/projects')return json({projects});
    const monitors=await listMonitors(env.DB,user.id,w,p);
@@ -106,6 +134,6 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env)));
   }
   return error('Not found',404);
- }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
+ }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){await tick(env)}};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

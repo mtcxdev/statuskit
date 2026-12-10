@@ -82,11 +82,11 @@ export async function activate(db:Database,env:Env,user:string,w:string,p:string
  const m=await stmt(db,"SELECT n.type,n.target FROM monitors n JOIN memberships a ON a.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND a.user_id=? AND a.role IN ('owner','admin','member') AND n.state IN ('draft','paused')",id,w,p,user).first<{type:string;target:string}>();
  if(!m||!activationAllowed(m,env)||typeof keyword!=='string'||keyword.length>256||m.type!=='http'&&keyword!=='')return null;
  const token=m.type==='heartbeat'?'skh_'+random(32):null,hash=token?await digest(token):null,now=Date.now();
- const r=await stmt(db,"UPDATE monitors SET state='unknown',next_check_at=CASE WHEN type='heartbeat' THEN ?+interval_seconds*1000+? ELSE ? END,lease_id=NULL,lease_until=NULL,heartbeat_hash=?,heartbeat_at=NULL,keyword=? WHERE id=? AND workspace_id=? AND project_id=? AND state IN ('draft','paused') AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",now,GRACE_MS,now,hash,keyword,id,w,p,w,user).first<{id:string}>();
+ const r=await stmt(db,"UPDATE monitors SET state='unknown',next_check_at=CASE WHEN type='heartbeat' THEN ?+interval_seconds*1000+? ELSE ? END,lease_id=NULL,lease_until=NULL,heartbeat_hash=?,heartbeat_at=NULL,down_streak=0,up_streak=0,keyword=? WHERE id=? AND workspace_id=? AND project_id=? AND state IN ('draft','paused') AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",now,GRACE_MS,now,hash,keyword,id,w,p,w,user).first<{id:string}>();
  return r?{token}:null;
 }
 export async function pause(db:Database,user:string,w:string,p:string,id:string){
- const r=await stmt(db,"UPDATE monitors SET state='paused',next_check_at=NULL,lease_id=NULL,lease_until=NULL,heartbeat_hash=NULL,heartbeat_at=NULL WHERE id=? AND workspace_id=? AND project_id=? AND state IN ('unknown','up','down','degraded') AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",id,w,p,w,user).first<{id:string}>();
+ const r=await stmt(db,"UPDATE monitors SET state='paused',next_check_at=NULL,lease_id=NULL,lease_until=NULL,heartbeat_hash=NULL,heartbeat_at=NULL,down_streak=0,up_streak=0 WHERE id=? AND workspace_id=? AND project_id=? AND state IN ('unknown','up','down','degraded') AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",id,w,p,w,user).first<{id:string}>();
  return !!r;
 }
 export async function heartbeat(req:Request,env:Env){

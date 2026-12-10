@@ -10,3 +10,5 @@
 - Checkpoint 2B: fixed RPC calls, configured RDAP lookup and optional allowlisted TCP/Redis/WebSocket/TLS probe.
 
 - Checkpoint 2C: PostgreSQL/MySQL reachability, MCP discovery/initialize, hourly rollups and configured regional quorum.
+
+- Checkpoint 3A: transactional incident lifecycle, maintenance and dependency policies, project-scoped webhook/Slack/Discord deliveries with leased retries.

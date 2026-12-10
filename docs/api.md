@@ -1,0 +1,32 @@
+# Developer API v1
+
+Base URL: your StatusKit console origin. Send `Authorization: Bearer <key>` on every request. Create keys in Settings for the selected project; save the token once. Use environment variables or a secret manager, never source control. Custom public-status hosts do not expose the developer API. HTTPS required in production.
+
+## Permissions
+
+`read`: project, monitors, history, hourly aggregates, incidents. `manage`: all reads plus draft creation, paused/draft editing, activation, pause, and draft deletion. Keys cannot administer users, alerts, public pages or other keys. No workspace/project parameter changes the key's scope. Keys expire in 1–90 days, are revocable and tied to the creator's continuing admin/owner authority. Password changes revoke keys. Up to 60 requests per fixed minute per key; 429 includes Retry-After: 60. Apply edge abuse controls for invalid-token requests. JSON request bodies limited to 8192 bytes.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/v1/project | Key project and scope |
+| GET | /api/v1/monitors | Search q, state, page; 20 rows per page |
+| POST | /api/v1/monitors | Create draft |
+| GET | /api/v1/monitors/:id | Monitor detail |
+| PATCH | /api/v1/monitors/:id | Edit name, interval_seconds, timeout_ms (paused/draft only) |
+| DELETE | /api/v1/monitors/:id | Delete draft |
+| POST | /api/v1/monitors/:id/activate | Activate approved monitor, optional keyword |
+| POST | /api/v1/monitors/:id/pause | Pause active monitor |
+| GET | /api/v1/monitors/:id/checks | Latest 100 observations |
+| GET | /api/v1/monitors/:id/hourly?days=7 | Hourly rollups, days 1/7/30/90 |
+| GET | /api/v1/incidents | Latest 100 incidents |
+
+Create draft with JSON: `{"name":"Production API","type":"http","target":"https://example.com/health","interval_seconds":60,"timeout_ms":10000}`. Returns 201 with id and state. Use only endpoints you own or are authorized to monitor. Activation requires existing operator configuration; POST an empty JSON object or an optional case-sensitive HTTP keyword. Heartbeat activation returns a one-time heartbeat_token, store securely. Pausing revokes it. Editing type/target is prohibited. No arbitrary request headers or credentials are accepted. Creation is not idempotent; inspect existing monitors before retrying ambiguous requests.
+
+Example:
+
+```sh
+curl -H "Authorization: Bearer $STATUSKIT_KEY" "$STATUSKIT_URL/api/v1/monitors"
+curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H "Content-Type: application/json" -d '{"name":"API","type":"http","target":"https://example.com/health"}' "$STATUSKIT_URL/api/v1/monitors"
+```
+
+Errors return JSON with error.code (401 unauthorized, 403 insufficient scope, 404 unknown or out-of-project resource, 409 state/configuration conflict, 429 rate limit, 503 service unavailable). Responses are no-store. Historical metrics represent observed checks, not time-weighted availability. This initial API does not support OAuth, CORS, automatic retries or bulk import.

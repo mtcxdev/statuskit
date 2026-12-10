@@ -22,3 +22,5 @@
 - Checkpoint 5A: opt-in public status pages, component aliases and grouping, branding, history, generic incidents, JSON/RSS/Atom and SVG badges.
 
 - Checkpoint 5B: operator-mapped public-only domains, manual announcements, maintenance calendar and confirmed subscriber mail queue.
+
+- Checkpoint 6A: scoped expiring API keys, hashed storage, rate limits, revocation and versioned REST monitor management.

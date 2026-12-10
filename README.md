@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 5B: public communications**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 6A: scoped developer API**, with monitoring disabled by default.
 
 ## Implemented
 
@@ -146,3 +146,7 @@ Administrators can publish public announcements with investigating, identified, 
 Optional subscriber email: set STATUS_ORIGIN to the exact trusted HTTPS console origin, STATUS_MAIL_FROM to a verified Resend sender email, and Worker secrets STATUS_MAIL_KEY (Resend API key) and STATUS_TOKEN_SECRET (independent random value of at least 32 characters). Keep the token secret stable; rotating it invalidates existing email links. Enable subscriptions for a published page. Confirmation expires after 24 hours. GET links render confirmation forms; POST performs the action. Unsubscribe works even after unpublication and removes the subscription and queued jobs. Admins see confirmed/pending counts and can disable subscriptions. Addresses are not included in public output. The confirmation queue limits new registrations globally to 20 per rolling hour and 200 addresses per page; duplicate requests are silent, pending registrations expire, and no arbitrary mail body is accepted from visitors. Add Cloudflare edge rate limits and anti-abuse controls before public use. This is intentionally bounded, not a bulk email platform.
 
 Confirmed subscribers receive manually published announcements only; automatic monitor incident emails and maintenance notifications are pending. The separate D1 mail queue claims four jobs per tick, retries transient failures up to five attempts, uses stable provider idempotency keys and rechecks subscription/publication before sending. In-flight sends may finish after unsubscribe. No live email, DNS provisioning or provider verification has occurred. Resend is optional; status pages work without email. Delivery is at-least-once, not guaranteed downstream receipt.
+
+## Developer API (checkpoint 6A)
+
+Apply migration 0009. Workspace owners and admins can create project-scoped, expiring API keys in Settings. Only the initial creation response reveals the token. Keys are hashed at rest, read-only or monitor-management scoped, limited to 20 active keys per project, 1–90 day lifetime and 60 requests per fixed UTC minute per key. Creator removal, demotion below admin, or password rotation permanently revokes their keys. Revocation blocks subsequent requests; requests already authorized may finish. No browser session is accepted as API authentication. See [Developer API reference](docs/api.md). Keys cannot bypass activation allowlists or global monitoring disablement. MCP access and configuration import/export remain pending.

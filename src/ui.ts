@@ -67,6 +67,10 @@ export function dashboard(pageName:string,email:string,workspaces:Workspace[],wo
   content+='</section>';
  }
  if(pageName==='settings'&&(workspace.role==='owner'||workspace.role==='admin'))content+='<section class="card"><h2>Workspace and project names</h2>'+form('/settings/rename',scope+h('kind','workspace')+label('name','Workspace name','required maxlength="80" value="'+esc(workspace.name)+'"')+button('Rename workspace'))+form('/settings/rename',scope+h('kind','project')+label('name','Project name','required maxlength="80" value="'+esc(project.name)+'"')+button('Rename project'))+'</section>';
+ if(pageName==='settings'&&(workspace.role==='owner'||workspace.role==='admin')){
+  const apiKeys=(extra.apiKeys??[]) as import('./developer-api.ts').ApiKey[];
+  content+='<section class="card"><h2>Developer API</h2><p class="muted">Project-scoped keys. Treat them like passwords. Create a replacement before revoking a key.</p><details><summary>Create API key</summary>'+form('/developer/create',scope+label('name','Key name','required maxlength="80"')+'<label>Permissions<select name="scope"><option value="read">Read only</option><option value="manage">Read and manage monitors</option></select></label>'+label('days','Expires in days','type="number" required min="1" max="90" value="30"')+button('Create key'))+'</details><div class="table-wrap"><table><thead><tr><th>Name</th><th>Scope</th><th>Expires</th><th>Last used</th><th>State</th><th></th></tr></thead><tbody>'+apiKeys.map(k=>'<tr><td>'+esc(k.name)+'</td><td>'+esc(k.scope)+'</td><td>'+esc(new Date(k.expires_at).toISOString())+'</td><td>'+(k.last_used_at?esc(new Date(k.last_used_at).toISOString()):'Never')+'</td><td>'+(k.revoked_at?'Revoked':k.expires_at<=Date.now()?'Expired':'Active')+'</td><td>'+(!k.revoked_at&&k.expires_at>Date.now()?form('/developer/revoke',scope+h('id',k.id)+'<button class="small">Revoke</button>'):'')+'</td></tr>').join('')+'</tbody></table></div></section>';
+ }
  return page(pageName,'<header class="top">'+header+'<div class="top-actions"><button id="theme" type="button">Theme</button>'+form('/auth/logout','<button>Sign out</button>')+'</div></header><div class="layout"><aside class="sidebar"><form id="scope-form" method="get" action="/'+(pageName==='checks'?'monitors':pageName)+'"><label>Workspace<select name="w" id="workspace">'+options(workspaces,w)+'</select></label><label>Project<select name="p" id="project">'+options(projects,p)+'</select></label><button>Switch</button></form><nav aria-label="Navigation">'+nav+'</nav><small class="phase">Monitoring preview</small></aside><main class="main">'+content+'</main></div>');
 }
 export function errorPage(message:string){return page('Request unavailable','<main class="auth"><section class="card auth-card">'+header+'<h1>Request unavailable</h1><p role="alert">'+esc(message)+'</p><a href="/overview">Return to overview</a></section></main>')}
@@ -86,4 +90,8 @@ export function invitePage(token:string,back:string){
 }
 export function acceptPage(){
  return page('Join workspace','<main class="auth"><section class="card auth-card"><h1>Join workspace</h1><p class="muted">Enter the invitation code sent by the workspace administrator.</p>'+form('/join',label('token','Invitation code','required maxlength="68" autocomplete="off"')+button('Join workspace'))+'<a href="/overview">Back to overview</a></section></main>');
+}
+
+export function apiKeyPage(token:string,back:string){
+ return page('API key created','<main class="auth"><section class="card auth-card"><h1>API key created</h1><p>Save this key securely. It will not be shown again.</p><pre class="target">'+esc(token)+'</pre><p class="muted">Authorization: Bearer &lt;key&gt;</p><a href="'+esc(back)+'">Back to settings</a></section></main>');
 }

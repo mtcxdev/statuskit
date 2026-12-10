@@ -1,3 +1,5 @@
+import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
+import {apiKeyPage} from './ui.ts';
 import {domainMap,mailConfig,subscribe,tokenAction,subscriptionPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
 import {subscriptionForm,subscriptionResult} from './status-ui.ts';
 import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
@@ -52,6 +54,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
+  if(path.startsWith('/api/v1/'))return await developerApi(req,env,input);
   if(path.startsWith('/status/')){
    const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe))?$/.exec(path);
    if(!match)return error('Status page not found',404);
@@ -183,6 +186,15 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     }
     return ok?redirect(pathFor('status-pages',w,p)):error('Status page action unavailable or invalid',409);
    }
+   if(path.startsWith('/developer/')){
+    if(!canManage(project.role))return error('Forbidden',403);
+    if(path==='/developer/create'){
+     const result=await createKey(env.DB,user.id,w,p,b);
+     return result?respond(apiKeyPage(result.token,pathFor('settings',w,p))):error('Invalid API key configuration',400);
+    }
+    if(path==='/developer/revoke'&&idValid(b.id)&&await revokeKey(env.DB,user.id,w,p,b.id))return redirect(pathFor('settings',w,p));
+    return error('Key action unavailable',409);
+   }
    if(path.startsWith('/team/')){
     if(!canManage(project.role))return error('Forbidden',403);
     if(path==='/team/invite'){
@@ -230,10 +242,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p)}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);
- }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
+ }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit|api_key_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env),cleanKeys(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

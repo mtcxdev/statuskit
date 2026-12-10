@@ -1,3 +1,4 @@
+import {authorize,createKey} from '../src/developer-api.ts';
 import {mailTick,tokenFor,calendar,domainMap,subscriberStats} from '../src/status-communications.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -268,3 +269,74 @@ test('subscription caps, expiry and disabled configuration',async()=>{
 });
 test('calendar escaping and UTF8 folding',async()=>{const content=await calendar('slug',[{component:'API,;\n'+ 'é'.repeat(80),starts_at:Date.UTC(2026,11,10),ends_at:Date.UTC(2026,11,11)}]);assert.match(content,/API\\,\\;\\n/);for(const line of content.split('\r\n'))assert.ok(Buffer.byteLength(line)<=75);assert.match(content,/DTSTART:20261210T000000Z/)});
 test('domain configuration is strict',()=>{assert.deepEqual(Object.entries(domainMap({STATUS_DOMAINS:'{"status.example.com":"news-test"}'})),[['status.example.com','news-test']]);for(const x of ['{"localhost":"news-test"}','{"https://example.com":"news-test"}','{"example.com":"../bad"}'])assert.equal(Object.keys(domainMap({STATUS_DOMAINS:x})).length,0)});
+
+async function apiKey(env,c,s,scope='manage'){
+ const r=await post(env,'/developer/create',{...s,name:'CI',scope,days:30},c);assert.equal(r.status,200,await r.clone().text());
+ return (await r.text()).match(/sk_api_[a-f0-9]{64}/)[0];
+}
+function apiRequest(env,token,path,method='GET',body){
+ const headers={authorization:'Bearer '+token};if(body!==undefined)headers['content-type']='application/json';
+ return handle(new Request(url+'/api/v1'+path,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+}
+test('developer key storage, scope, authentication and revocation',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),token=await apiKey(env,c,s,'read');
+ const key=db.prepare('SELECT * FROM api_keys').get();assert.equal(key.token_hash,await digest(token));assert.ok(!JSON.stringify(key).includes(token));
+ const settings=await (await get(env,'/settings'+qs(s),c)).text();assert.match(settings,/Developer API/);assert.ok(!settings.includes(token));assert.ok(!settings.includes(key.token_hash));
+ assert.equal((await get(env,'/api/v1/project',c)).status,401);
+ const r=await apiRequest(env,token,'/project');assert.equal(r.status,200);assert.equal((await r.json()).project.id,s.p);
+ assert.equal((await apiRequest(env,token,'/monitors','POST',draft(s))).status,403);
+ assert.equal((await post(env,'/developer/revoke',{...s,id:key.id},c)).status,303);
+ assert.equal((await apiRequest(env,token,'/project')).status,401);
+});
+test('developer API manages monitor lifecycle without bypassing target policy',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true',HTTP_TARGETS:JSON.stringify(['https://example.com/health'])}),c=await register(env),s=await workspace(env,c),token=await apiKey(env,c,s);
+ const created=await apiRequest(env,token,'/monitors','POST',{name:'Production API',type:'http',target:'https://example.com/health'});
+ assert.equal(created.status,201,await created.clone().text());const id=(await created.json()).id,path='/monitors/'+id;
+ assert.equal((await apiRequest(env,token,path,'PATCH',{target:'https://other.example.com/'})).status,400);
+ assert.equal((await apiRequest(env,token,path,'PATCH',{name:'Renamed',interval_seconds:120})).status,200);
+ assert.equal((await apiRequest(env,token,path+'/activate','POST',{})).status,200);
+ assert.equal((await apiRequest(env,token,path,'DELETE')).status,409);
+ assert.equal((await apiRequest(env,token,path,'PATCH',{name:'Active'})).status,409);
+ assert.equal((await apiRequest(env,token,path+'/pause','POST')).status,200);
+ assert.equal((await apiRequest(env,token,path+'/hourly?days=5')).status,400);
+ assert.equal((await apiRequest(env,token,path+'/checks')).status,200);
+ assert.equal((await apiRequest(env,token,path+'/hourly?days=7')).status,200);
+ const list=await (await apiRequest(env,token,'/monitors?q=Renamed&state=paused')).json();assert.equal(list.total,1);
+ const x=await apiRequest(env,token,'/monitors','POST',{name:'Other',type:'http',target:'https://unapproved.example.com/'});const xid=(await x.json()).id;
+ assert.equal((await apiRequest(env,token,'/monitors/'+xid+'/activate','POST',{})).status,409);
+ assert.equal((await apiRequest(env,token,'/monitors/'+xid,'DELETE')).status,200);
+ assert.equal((await apiRequest(env,token,'/monitors/'+xid)).status,404);
+});
+test('developer key cannot cross projects and viewer cannot issue keys',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a),t=await workspace(env,b);
+ await post(env,'/monitors',draft(t),b);const m=db.prepare('SELECT id FROM monitors').get().id,k=await apiKey(env,a,s);
+ assert.equal((await apiRequest(env,k,'/monitors/'+m)).status,404);
+ assert.equal((await apiRequest(env,k,'/monitors/'+m,'DELETE')).status,404);
+ assert.equal((await (await apiRequest(env,k,'/monitors?w='+t.w+'&p='+t.p)).json()).total,0);
+ const uid=db.prepare("SELECT id FROM users WHERE email='b@example.test'").get().id;db.prepare("INSERT INTO memberships VALUES (?,?,'viewer')").run(s.w,uid);
+ assert.equal((await post(env,'/developer/create',{...s,name:'Forbidden',scope:'manage',days:30},b)).status,403);
+ assert.equal((await post(env,'/developer/revoke',{...t,id:db.prepare('SELECT id FROM api_keys').get().id},b)).status,409);
+});
+test('developer key fixed-minute rate limiting and expiration',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s),now=Date.now(),req=new Request(url+'/api/v1/project',{headers:{authorization:'Bearer '+k}});
+ for(let i=0;i<60;i++)assert.ok('principal'in await authorize(req,env,now));
+ assert.deepEqual(await authorize(req,env,now),{status:429});
+ assert.ok('principal'in await authorize(req,env,now+60000));
+ db.prepare('UPDATE api_keys SET expires_at=created_at+1').run();
+ assert.deepEqual(await authorize(req,env,now+60000),{status:401});
+});
+test('creator demotion and password rotation permanently revoke keys',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a);
+ const uid=db.prepare("SELECT id FROM users WHERE email='b@example.test'").get().id;db.prepare("INSERT INTO memberships VALUES (?,?,'admin')").run(s.w,uid);
+ const k=await apiKey(env,b,s);assert.equal((await apiRequest(env,k,'/project')).status,200);
+ db.prepare("UPDATE memberships SET role='member' WHERE user_id=? AND workspace_id=?").run(uid,s.w);
+ db.prepare("UPDATE memberships SET role='admin' WHERE user_id=? AND workspace_id=?").run(uid,s.w);
+ assert.equal((await apiRequest(env,k,'/project')).status,401);
+ const owner=await apiKey(env,a,s);assert.equal((await post(env,'/account/password',{current_password:PASSWORD,new_password:'another-strong-password',confirm_password:'another-strong-password'},a)).status,303);
+ assert.equal((await apiRequest(env,owner,'/project')).status,401);
+});
+test('developer key body limits and custom domain isolation',async()=>{
+ const {env,db}=fixture({STATUS_DOMAINS:'{"status.example.com":"news-test"}'}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ assert.equal((await apiRequest(env,k,'/monitors','POST',{name:'x'.repeat(9000)})).status,400);
+ assert.equal((await handle(new Request('https://status.example.com/api/v1/project',{headers:{authorization:'Bearer '+k}}),env)).status,404);
+});

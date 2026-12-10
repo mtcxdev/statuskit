@@ -59,4 +59,4 @@ See [roadmap](docs/roadmap.md). StatusKit is inspired by OpenUptime's documented
 
 ## Verification
 
-Tests use Node SQLite with a simulated D1 binding. Real Wrangler runtime, visual browser audit and production deployment are separate checks.
+All 59 source-level tests passed on Node.js 24.22.1 at commit a333f0e, using real in-memory SQLite with a simulated D1 binding. The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.

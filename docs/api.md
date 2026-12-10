@@ -29,4 +29,30 @@ curl -H "Authorization: Bearer $STATUSKIT_KEY" "$STATUSKIT_URL/api/v1/monitors"
 curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H "Content-Type: application/json" -d '{"name":"API","type":"http","target":"https://example.com/health"}' "$STATUSKIT_URL/api/v1/monitors"
 ```
 
-Errors return JSON with error.code (401 unauthorized, 403 insufficient scope, 404 unknown or out-of-project resource, 409 state/configuration conflict, 429 rate limit, 503 service unavailable). Responses are no-store. Historical metrics represent observed checks, not time-weighted availability. This initial API does not support OAuth, CORS, automatic retries or bulk import.
+Errors return JSON with error.code (401 unauthorized, 403 insufficient scope, 404 unknown or out-of-project resource, 409 state/configuration conflict, 429 rate limit, 503 service unavailable). Responses are no-store. Historical metrics represent observed checks, not time-weighted availability. This initial API does not support OAuth, CORS or automatic retries.
+
+## Configuration as code
+
+GET /api/v1/config?page=1 exports up to 20 monitors (pages 1–5). POST /api/v1/config/preview and POST /api/v1/config/import require manage scope and the version 1 JSON document below. Preview returns `changes` (create/unchanged/conflict) and `can_apply`; apply returns created/unchanged counts. No writes occur during preview. Import is create-only, with stable project-local keys, and rejects conflicts without partially creating monitors in that request. Existing monitors are not edited or deleted. Only draft settings are imported; activate separately. Split batches to <=20 entries and <=8192 bytes. Exported targets may be private; review before checking into source control. Configuration does not include alerts, credentials, incident policies, keywords or historical data.
+
+```json
+{
+  "version": 1,
+  "monitors": [
+    {
+      "key": "production-api",
+      "name": "Production API",
+      "type": "http",
+      "target": "https://example.com/health",
+      "interval_seconds": 60,
+      "timeout_ms": 10000
+    }
+  ]
+}
+```
+
+```sh
+curl -H "Authorization: Bearer $STATUSKIT_KEY" "$STATUSKIT_URL/api/v1/config?page=1"
+curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H 'Content-Type: application/json' --data-binary @monitors.json "$STATUSKIT_URL/api/v1/config/preview"
+curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H 'Content-Type: application/json' --data-binary @monitors.json "$STATUSKIT_URL/api/v1/config/import"
+```

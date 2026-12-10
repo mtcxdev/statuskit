@@ -1,3 +1,4 @@
+import {exportConfig,previewConfig,applyConfig} from './config.ts';
 import {all,stmt,run,type Database,type Env} from './db.ts';
 import {random,digest} from './auth.ts';
 import {nameOf,idValid,draftOf,listMonitors,createDraft,deleteDraft,type Monitor} from './workspaces.ts';
@@ -41,10 +42,16 @@ type Input=(req:Request)=>Promise<Record<string,unknown>>;
 export async function developerApi(req:Request,env:Env,input:Input):Promise<Response>{
  const auth=await authorize(req,env);
  if('status'in auth)return auth.status===401?fail('unauthorized',401,{'www-authenticate':'Bearer realm="StatusKit"'}):fail('rate_limit',429,{'retry-after':'60'});
- const a=auth.principal,u=a.created_by,w=a.workspace_id,p=a.project_id,method=req.method,url=new URL(req.url),path=url.pathname;
+ return dispatch(req,env,input,auth.principal);
+}
+export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Promise<Response>{
+ const u=a.created_by,w=a.workspace_id,p=a.project_id,method=req.method,url=new URL(req.url),path=url.pathname;
  if(method!=='GET'&&a.scope!=='manage')return fail('insufficient_scope',403);
  const body=async()=>{if((req.headers.get('content-type')??'').split(';')[0].toLowerCase()!=='application/json')throw Error('api_input');try{return await input(req)}catch{throw Error('api_input')}};
  try{
+  if(path==='/api/v1/config'&&method==='GET'){const all=await exportConfig(env.DB,a);const page=Number(url.searchParams.get('page')??'1');if(!Number.isSafeInteger(page)||page<1||page>5)return fail('invalid_page',400);return json({version:1,monitors:all.monitors.slice((page-1)*20,page*20)});}
+  if(path==='/api/v1/config/preview'&&method==='POST'){const plan=await previewConfig(env.DB,a,await body());return plan?json({changes:plan.changes,can_apply:plan.can_apply}):fail('invalid_config',400);}
+  if(path==='/api/v1/config/import'&&method==='POST'){const outcome=await applyConfig(env.DB,a,await body());return json(outcome.result,outcome.status);}
   if(path==='/api/v1/project'&&method==='GET'){
    const project=await stmt(env.DB,"SELECT id,name,workspace_id FROM projects WHERE id=? AND workspace_id=?",p,w).first();
    return json({project,scope:a.scope});
@@ -93,7 +100,7 @@ export async function developerApi(req:Request,env:Env,input:Input):Promise<Resp
   return fail('method_not_allowed',405);
  }catch(e){
   if(e instanceof Error&&e.message==='api_input')return fail('invalid_json_or_body_limit',400);
-  if(e instanceof Error&&e.message.includes('monitor_limit'))return fail('monitor_limit',409);
+  if(e instanceof Error&&(/monitor_limit|UNIQUE constraint failed: monitors.project_id, monitors.config_key/.test(e.message)))return fail('monitor_limit',409);
   return fail('service_unavailable',503);
  }
 }

@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -339,4 +339,69 @@ test('developer key body limits and custom domain isolation',async()=>{
  const {env,db}=fixture({STATUS_DOMAINS:'{"status.example.com":"news-test"}'}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
  assert.equal((await apiRequest(env,k,'/monitors','POST',{name:'x'.repeat(9000)})).status,400);
  assert.equal((await handle(new Request('https://status.example.com/api/v1/project',{headers:{authorization:'Bearer '+k}}),env)).status,404);
+});
+
+function mcpRequest(env,k,method,params={},id=1,extra={}){
+ const body={jsonrpc:'2.0',method,params,...(id===null?{}:{id})};
+ return handle(new Request(url+'/mcp',{method:'POST',headers:{authorization:'Bearer '+k,'content-type':'application/json',accept:'application/json, text/event-stream',...extra},body:JSON.stringify(body)}),env);
+}
+test('MCP handshake, notifications and tool discovery obey key scope',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s,'read');
+ const r=await mcpRequest(env,k,'initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'fixture',version:'1'},capabilities:{}});assert.equal(r.status,200);assert.equal((await r.json()).result.protocolVersion,'2025-11-25');assert.equal(r.headers.get('mcp-session-id'),null);
+ assert.equal((await mcpRequest(env,k,'notifications/initialized',{},null)).status,202);
+ const list=await (await mcpRequest(env,k,'tools/list')).json();assert.equal(list.result.tools.length,7);assert.ok(list.result.tools.every(t=>t.annotations.readOnlyHint));
+ assert.equal((await mcpRequest(env,k,'tools/call',{name:'create_monitor',arguments:{name:'x',type:'heartbeat'}})).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,0);
+ const getProject=await (await mcpRequest(env,k,'tools/call',{name:'get_project'})).json();assert.equal(getProject.result.structuredContent.project.id,s.p);
+ assert.equal((await handle(new Request(url+'/mcp',{headers:{authorization:'Bearer '+k}}),env)).status,405);
+});
+test('MCP uses shared dispatch for writes, validation and project isolation',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a),t=await workspace(env,b),k=await apiKey(env,a,s);
+ await post(env,'/monitors',draft(t),b);const foreign=db.prepare('SELECT id FROM monitors').get().id;
+ const call=async(name,args)=>(await (await mcpRequest(env,k,'tools/call',{name,arguments:args})).json());
+ assert.equal((await call('get_monitor',{id:foreign})).result.isError,true);
+ assert.equal((await call('create_monitor',{name:'New',type:'heartbeat',target:'',project_id:t.p})).error.code,-32602);
+ const created=await call('create_monitor',{name:'New',type:'heartbeat'});assert.equal(created.result.isError,false);const mid=created.result.structuredContent.id;
+ assert.equal(db.prepare('SELECT state FROM monitors WHERE id=?').get(mid).state,'draft');
+ assert.equal((await call('edit_monitor',{id:mid,name:'Edited'})).result.isError,false);
+ assert.equal((await call('delete_draft',{id:mid})).result.isError,false);
+ assert.equal((await call('delete_draft',{id:foreign})).result.isError,true);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,1);
+});
+test('MCP rejects invalid origins, expired keys and unsupported transports',async()=>{
+ const {env,db}=fixture({STATUS_DOMAINS:'{"status.example.com":"news-test"}'}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ assert.equal((await mcpRequest(env,k,'ping',{},1,{origin:'https://evil.example'})).status,403);
+ assert.equal((await mcpRequest(env,k,'ping',{},1,{'mcp-protocol-version':'2026-07-28'})).status,400);
+ assert.equal((await mcpRequest(env,k,'ping',{},1,{accept:'text/html'})).status,406);
+ assert.equal((await mcpRequest(env,k,'tools/call',{name:'create_monitor',arguments:{name:'x',type:'heartbeat'}},null)).status,400);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,0);
+ assert.equal((await handle(new Request('https://status.example.com/mcp',{headers:{authorization:'Bearer '+k}}),env)).status,404);
+ db.exec("UPDATE api_keys SET revoked_at=1");assert.equal((await mcpRequest(env,k,'ping')).status,401);
+});
+const configuration={version:1,monitors:[{key:'api-main',name:'API',type:'http',target:'https://example.com/health',interval_seconds:60,timeout_ms:10000},{key:'worker-job',name:'Worker',type:'heartbeat',target:'',interval_seconds:120,timeout_ms:1000}]};
+test('config preview is non-mutating, import idempotent, export portable and draft-only',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ const preview=await (await apiRequest(env,k,'/config/preview','POST',configuration)).json();assert.equal(preview.can_apply,true);assert.deepEqual(preview.changes.map(x=>x.action),['create','create']);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,0);
+ const imported=await (await apiRequest(env,k,'/config/import','POST',configuration)).json();assert.equal(imported.created,2);
+ const again=await (await apiRequest(env,k,'/config/import','POST',configuration)).json();assert.equal(again.created,0);assert.equal(again.unchanged,2);
+ const exported=await (await apiRequest(env,k,'/config')).json();assert.deepEqual(exported.monitors.sort((a,b)=>a.key.localeCompare(b.key)),configuration.monitors);assert.ok(db.prepare('SELECT state FROM monitors').all().every(x=>x.state==='draft'));
+ assert.equal((await apiRequest(env,k,'/config/import','POST',exported)).status,200);
+});
+test('config rejects invalid rows and conflicts without partial creation',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ assert.equal((await apiRequest(env,k,'/config/import','POST',configuration)).status,200);
+ const bad={version:1,monitors:[{...configuration.monitors[0],name:'Changed'},{...configuration.monitors[1],key:'another'}]};
+ assert.equal((await apiRequest(env,k,'/config/import','POST',bad)).status,409);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,2);
+ for(const cfg of [{version:2,monitors:[]},{version:1,monitors:[configuration.monitors[0],configuration.monitors[0]]},{version:1,monitors:[{...configuration.monitors[0],state:'up'}]},{version:1,monitors:[{...configuration.monitors[0],target:'https://user:password@example.com/'}]}])assert.equal((await apiRequest(env,k,'/config/import','POST',cfg)).status,400);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,2);
+});
+test('config scope and existing monitor export round trip',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a),t=await workspace(env,b),k=await apiKey(env,a,s),read=await apiKey(env,a,s,'read'),other=await apiKey(env,b,t);
+ await post(env,'/monitors',draft(s),a);
+ const exported=await (await apiRequest(env,read,'/config')).json();assert.equal(exported.monitors.length,1);assert.match(exported.monitors[0].key,/^monitor-[a-f0-9]{32}$/);
+ assert.equal((await apiRequest(env,read,'/config/import','POST',exported)).status,403);
+ assert.equal((await (await apiRequest(env,k,'/config/import','POST',exported)).json()).unchanged,1);
+ assert.equal((await (await apiRequest(env,other,'/config')).json()).monitors.length,0);
+ assert.equal((await (await apiRequest(env,other,'/config/import','POST',exported)).json()).created,1);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,2);
 });

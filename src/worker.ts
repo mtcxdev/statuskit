@@ -1,3 +1,4 @@
+import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
 import {apiKeyPage} from './ui.ts';
 import {domainMap,mailConfig,subscribe,tokenAction,subscriptionPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
@@ -54,6 +55,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
+  if(path==='/mcp')return await mcpServer(req,env,input);
   if(path.startsWith('/api/v1/'))return await developerApi(req,env,input);
   if(path.startsWith('/status/')){
    const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe))?$/.exec(path);

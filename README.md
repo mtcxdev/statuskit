@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 6A: scoped developer API**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 6B: MCP and monitor configuration as code**, with monitoring disabled by default.
 
 ## Implemented
 
@@ -150,3 +150,9 @@ Confirmed subscribers receive manually published announcements only; automatic m
 ## Developer API (checkpoint 6A)
 
 Apply migration 0009. Workspace owners and admins can create project-scoped, expiring API keys in Settings. Only the initial creation response reveals the token. Keys are hashed at rest, read-only or monitor-management scoped, limited to 20 active keys per project, 1–90 day lifetime and 60 requests per fixed UTC minute per key. Creator removal, demotion below admin, or password rotation permanently revokes their keys. Revocation blocks subsequent requests; requests already authorized may finish. No browser session is accepted as API authentication. See [Developer API reference](docs/api.md). Keys cannot bypass activation allowlists or global monitoring disablement. MCP access and configuration import/export remain pending.
+
+## Checkpoint 6B: MCP and configuration as code
+
+Apply migration 0010. MCP endpoint `/mcp` supports stateless JSON responses using the 2025-11-25, 2025-06-18 and 2025-03-26 initialize handshake. Every request uses the existing project-scoped bearer key and rate limit. Read keys expose seven read tools; manage keys additionally expose four write tools. MCP mutations use the same REST dispatcher; no activation (heartbeat activation can reveal credentials), key administration, cross-project actions or arbitrary commands. Tool output is untrusted data. Clients must support custom bearer headers and legacy Streamable HTTP. OAuth, modern 2026 discovery, streaming and live MCP client interoperability remain pending. See [MCP setup](docs/mcp.md).
+
+Monitor configuration exports use a version 1 JSON document, with stable per-project keys. GET /api/v1/config?page=1 (up to 20 entries, pages 1–5), POST /api/v1/config/preview, POST /api/v1/config/import. Imports are create-only and atomic per request; repeat identical configurations are unchanged and conflicting keys reject the entire batch. Preview is advisory; apply rechecks configuration and capacity, and concurrent conflicting inserts fail the database constraint. Imports never activate monitors or modify/delete existing ones. Split files into batches of at most 20 monitors and 8 KiB per request. Only name, type, target, interval and timeout are exported; no stored credentials, secrets, keys, history, policies or alerts. Targets can still contain private topology or path information, so inspect before committing. Use environment/secret management for activation configuration. There is no drift reconciliation, YAML parser or full infrastructure backup yet. See [API reference](docs/api.md).

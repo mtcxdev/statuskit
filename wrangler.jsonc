@@ -10,5 +10,14 @@
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "vars": {
+    "MONITORING_ENABLED": "false",
+    "HTTP_TARGETS": "[]"
+  }
 }

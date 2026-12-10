@@ -1,7 +1,8 @@
+import {activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
 import {type Env,run} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
-import {authPage,setupPage,dashboard,errorPage,css,script} from './ui.ts';
+import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage} from './ui.ts';
 const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
 const respond=(body:string|null,status=200,type='text/html; charset=utf-8',extra:Record<string,string>={})=>new Response(body,{status,headers:{...headers,'content-type':type,...extra}});
 const json=(body:unknown,status=200)=>respond(JSON.stringify(body),status,'application/json; charset=utf-8');
@@ -27,9 +28,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  const url=new URL(req.url),path=url.pathname,method=req.method;
  if(method==='GET'&&path==='/assets/app.css')return respond(css,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
- if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'foundation',monitoring:false});
+ if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
+  if(method==='POST'&&path==='/api/heartbeat')return await heartbeat(req,env);
   if(method==='POST'&&!sameOrigin(req))return error('Origin not allowed',403);
   if(method==='POST'&&['/auth/login','/auth/register'].includes(path)){
    const signup=path.endsWith('register'),r=await authenticate(req,env,await input(req),signup);
@@ -70,20 +72,34 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     const draft=draftOf(b);if(!draft)return error('Invalid monitor configuration');
     const id=await createDraft(env.DB,user.id,w,p,draft);return id?redirect(pathFor('monitors',w,p)):error('Forbidden',403);
    }
+   if(path==='/monitors/activate'||path==='/monitors/pause'){
+    if(!canEdit(project.role))return error('Forbidden',403);
+    if(!idValid(b.id))return error('Monitor not found',404);
+    if(path==='/monitors/pause')return await pause(env.DB,user.id,w,p,b.id)?redirect(pathFor('monitors',w,p)):error('Monitor cannot be paused',409);
+    const result=await activate(env.DB,env,user.id,w,p,b.id,b.keyword??'');
+    if(!result)return error('Monitor cannot be activated. Check deployment enablement, supported adapter and approved target.',409);
+    return result.token?respond(heartbeatPage(result.token,pathFor('monitors',w,p))):redirect(pathFor('monitors',w,p));
+   }
    if(path==='/monitors/delete'){
     if(!canEdit(project.role))return error('Forbidden',403);
     if(!idValid(b.id)||!await deleteDraft(env.DB,user.id,w,p,b.id))return error('Draft not found',404);
     return redirect(pathFor('monitors',w,p));
    }
   }
-  if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects'].includes(path)){
+  if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects','/api/checks','/checks'].includes(path)){
    if(path==='/api/projects')return json({projects});
    const monitors=await listMonitors(env.DB,user.id,w,p);
-   if(path==='/api/monitors')return json({monitors,monitoring:false});
+   if(path==='/api/monitors')return json({monitors,monitoring:enabled(env)});
+   if(path==='/api/checks'||path==='/checks'){
+    const id=url.searchParams.get('id'),m=monitors.find(x=>x.id===id);
+    if(!m)return error('Monitor not found',404);
+    const rows=await history(env.DB,user.id,w,p,m.id);
+    return path==='/api/checks'?json({items:rows}):respond(historyPage(m,rows,pathFor('monitors',w,p)));
+   }
    if(!url.searchParams.has('w')||!url.searchParams.has('p'))return redirect(pathFor(path.slice(1),w,p));
-   return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors));
+   return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env)));
   }
   return error('Not found',404);
  }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){await tick(env)}};

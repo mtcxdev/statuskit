@@ -5,7 +5,7 @@ The baseline is the open-source features documented in [OpenUptime](https://gith
 | Checkpoint | Scope | Status |
 | --- | --- | --- |
 | 1 | D1 foundation, accounts, workspace/project model, role enforcement, onboarding, draft monitors, dashboard shell | Implemented, runtime review pending |
-| 2 | Scheduler, atomic leases, check state, HTTP/DNS/heartbeat, history and rollups; then TCP/WebSocket/database/RPC/domain/MCP adapters, TLS and regional probes | Planned |
+| 2 | Scheduler, atomic leases, check state, HTTP/DNS/heartbeat, history and rollups; then TCP/WebSocket/database/RPC/domain/MCP adapters, TLS and regional probes | Partial: HTTP/DNS/heartbeat, D1 leases and bounded history implemented; remaining adapters, rollups and probes pending |
 | 3 | Automated incidents, acknowledgements, assignment, postmortems, maintenance, dependency suppression, notification adapters/retries/escalation | Planned |
 | 4 | Monitor details, latency/availability charts, responsive dashboard, search, full CRUD, team invites and account security | Planned |
 | 5 | Public status page templates, branding, custom domains, subscriber confirmation/unsubscribe, RSS/Atom, calendar, JSON, badges and embeds | Planned |

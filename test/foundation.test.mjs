@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -436,4 +436,72 @@ test('advanced objective scopes, reporting window, reset and disabled state',asy
  const data=await (await apiRequest(env,read,path+'/slo')).json();assert.equal(data.slo.measured,100);assert.equal(data.slo.unknown,5);assert.equal(data.slo.breached,true);assert.equal(data.slo.remaining,-1);
  assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:9900})).status,200);assert.equal(db.prepare('SELECT slo_since FROM monitors').get().slo_since,end-7200000);
  assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:null})).status,200);assert.equal((await (await apiRequest(env,read,path+'/slo')).json()).slo,null);
+});
+
+
+test('audit history is transactional, scoped and excludes configuration values',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a),t=await workspace(env,b),k=await apiKey(env,a,s);
+ const created=await apiRequest(env,k,'/monitors','POST',{name:'PRIVATE LABEL',type:'http',target:'https://example.com/private-path'});
+ assert.equal(created.status,201);const id=(await created.json()).id;
+ assert.equal((await apiRequest(env,k,'/monitors/'+id,'PATCH',{name:'Changed private label'})).status,200);
+ await post(env,'/monitors',draft(t),b);
+ const r=await apiRequest(env,k,'/audit'),data=await r.json();assert.equal(r.status,200);
+ assert.ok(data.items.some(e=>e.action==='monitor.created'&&e.entity_id===id));assert.ok(data.items.some(e=>e.action==='monitor.configured'));
+ assert.ok(data.items.every(e=>e.project_id===s.p));assert.ok(!JSON.stringify(data).includes('private-path'));assert.ok(!JSON.stringify(data).includes('PRIVATE LABEL'));assert.ok(!JSON.stringify(data).includes(k));
+ const settings=await (await get(env,'/settings'+qs(s),a)).text();assert.match(settings,/Audit history/);
+ const {auditEvents}=await import('../src/audit.ts');const foreign=db.prepare("SELECT id FROM users WHERE email='b@example.test'").get().id;
+ assert.deepEqual(await auditEvents(env.DB,foreign,s.w,s.p),[]);
+ const before=db.prepare('SELECT COUNT(*) AS n FROM audit_events').get().n;db.exec('BEGIN');db.prepare("UPDATE monitors SET name='Rolled back' WHERE id=?").run(id);db.exec('ROLLBACK');assert.equal(db.prepare('SELECT COUNT(*) AS n FROM audit_events').get().n,before);
+});
+test('objective transition alerts are fenced, scoped, ordered and use completed hours',async()=>{
+ const {evaluateSlo,claimSlo,deliverSlo}=await import('../src/slo-alerts.ts');
+ const {addChannel}=await import('../src/alerts.ts');
+ const {env,db}=fixture({MONITORING_ENABLED:'true',ALERTS_ENABLED:'true'}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ env.ALERT_DESTINATIONS=JSON.stringify({ops:{kind:'webhook',url:'https://example.com/hook',project_id:s.p}});
+ const uid=db.prepare('SELECT id FROM users').get().id;
+ assert.equal(await addChannel(env,uid,s.w,s.p,{name:'Ops',destination:'ops'}),true);
+ const mid=(await (await apiRequest(env,k,'/monitors','POST',{name:'Worker',type:'heartbeat'})).json()).id,path='/monitors/'+mid;
+ assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:9900})).status,200);
+ assert.equal((await apiRequest(env,k,path+'/slo-alerts','POST',{enabled:1})).status,200);
+ const now=Date.now(),end=Math.floor(now/3600000)*3600000;
+ db.prepare("UPDATE monitors SET state='up',slo_since=? WHERE id=?").run(end-7200000,mid);
+ const ins=db.prepare('INSERT INTO check_hourly VALUES (?,?,?,?,?,?,?)');
+ ins.run(mid,end-3600000,98,2,5,0,0);
+ await evaluateSlo(env,now);await evaluateSlo(env,now);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM slo_events').get().n,1);
+ const [job]=await claimSlo(env.DB,Date.now()+100);
+ let payload;await deliverSlo(env,job,async(u,i)=>{payload=JSON.parse(i.body);return new Response(null,{status:204})});
+ assert.equal(payload.event,'slo_breached');assert.deepEqual(payload.objective,{target_bps:9900,up:98,down:2,unknown:5});assert.equal(db.prepare('SELECT status FROM slo_deliveries').get().status,'sent');
+ db.prepare('DELETE FROM check_hourly').run();await evaluateSlo(env,now+3600000);assert.equal(db.prepare('SELECT slo_breach FROM monitors').get().slo_breach,1);
+ ins.run(mid,end,200,0,0,0,0);await evaluateSlo(env,now+7200000);
+ assert.deepEqual(db.prepare('SELECT kind FROM slo_events ORDER BY created_at').all().map(x=>x.kind),['slo_breached','slo_recovered']);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM incidents').get().n,0);
+ assert.equal((await apiRequest(env,k,path+'/slo-alerts','POST',{enabled:0})).status,200);
+ const [recovery]=await claimSlo(env.DB,now+7200000+100); // future lease remains valid relative to test clock
+ await deliverSlo(env,recovery,async()=>{throw Error('disabled must not send')});
+ assert.equal(db.prepare("SELECT status FROM slo_deliveries WHERE id=?").get(recovery.id).status,'cancelled');
+});
+test('LogStream integration emits OTLP JSON without private target or credentials',async()=>{
+ const {destination,sendNotification}=await import('../src/alerts.ts'),project='p',token='ls_'+'a'.repeat(64);
+ const env={ALERT_DESTINATIONS:JSON.stringify({logs:{kind:'logstream',url:'https://logs.example.com/v1/logs',token,project_id:project}})};
+ assert.equal(destination(env,'logs','other'),null);const d=destination(env,'logs',project);assert.ok(d);
+ const p={kind:'opened',monitor_name:'API',incident_id:'ref',project_id:project,reason:'failure',created_at:Date.now()};
+ const result=await sendNotification(d,p,{id:'delivery',attempts:1},async(u,i)=>{
+  assert.equal(u,'https://logs.example.com/v1/logs');assert.equal(new Headers(i.headers).get('authorization'),'Bearer '+token);
+  const body=JSON.parse(i.body),log=body.resourceLogs[0].scopeLogs[0].logRecords[0];assert.equal(log.severityNumber,17);assert.equal(log.body.stringValue,'Monitor incident opened: API');assert.ok(!i.body.includes(token));return new Response(null,{status:200});
+ });
+ assert.equal(result.status,'sent');
+});
+test('GitHub issues are attempted once, and only for opening events',async()=>{
+ const {claimAlerts,deliver,addChannel}=await import('../src/alerts.ts');
+ const {env,db}=fixture({ALERTS_ENABLED:'true'}),c=await register(env),s=await workspace(env,c),uid=db.prepare('SELECT id FROM users').get().id;
+ env.ALERT_DESTINATIONS=JSON.stringify({issues:{kind:'github',repository:'example/repo',token:'github_pat_test_token_not_real',project_id:s.p}});
+ assert.equal(await addChannel(env,uid,s.w,s.p,{name:'Issues',destination:'issues'}),true);
+ await post(env,'/monitors',draft(s,{name:'API @everyone'}),c);const mid=db.prepare('SELECT id FROM monitors').get().id;
+ const n=Date.now();db.prepare('INSERT INTO incidents(id,monitor_id,opened_at,reason) VALUES (?,?,?,?)').run('incident-test',mid,n,'private internal reason');
+ const [job]=await claimAlerts(env.DB,n+100);let calls=0;
+ await deliver(env,job,async(u,i)=>{calls++;assert.equal(u,'https://api.github.com/repos/example/repo/issues');assert.equal(i.redirect,'manual');assert.equal(new Headers(i.headers).get('x-github-api-version'),'2026-03-10');const b=JSON.parse(i.body);assert.ok(!b.title.includes('@'));assert.ok(!b.body.includes('private internal reason'));throw Error('uncertain network outcome')});
+ assert.equal(calls,1);const row=db.prepare('SELECT * FROM alert_deliveries').get();assert.equal(row.status,'failed');assert.equal(row.attempts,5);assert.equal(row.last_code,'github_outcome_uncertain');
+ assert.equal((await claimAlerts(env.DB,n+3600000)).length,0);
+ db.prepare('UPDATE incidents SET resolved_at=?').run(n+1);const [recovery]=await claimAlerts(env.DB,n+200);
+ await deliver(env,recovery,async()=>{calls++;throw Error('must not send')});
+ assert.equal(calls,1);assert.equal(db.prepare('SELECT last_code FROM alert_deliveries WHERE id=?').get(recovery.id).last_code,'github_open_only');
 });

@@ -1,3 +1,5 @@
+import {auditEvents,pruneAudit} from './audit.ts';
+import {setSloAlerts,sloTick,sloDeliveries} from './slo-alerts.ts';
 import {advanced,savePlan,saveSlo,sloReport} from './advanced.ts';
 import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
@@ -168,6 +170,11 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(!result)return error('Monitor cannot be activated. Check deployment enablement, supported adapter and approved target.',409);
     return result.token?respond(heartbeatPage(result.token,pathFor('monitors',w,p))):redirect(pathFor('monitors',w,p));
    }
+   if(path==='/monitors/slo-alerts'){
+    if(!canManage(project.role))return error('Forbidden',403);
+    if(!idValid(b.id)||!await setSloAlerts(env.DB,user.id,w,p,b.id,b.enabled))return error('Invalid objective alert configuration',409);
+    return redirect(pathFor('checks',w,p)+'&id='+b.id);
+   }
    if(path==='/monitors/http-plan'||path==='/monitors/slo'){
     if(!canEdit(project.role))return error('Forbidden',403);
     if(!idValid(b.id))return error('Monitor not found',404);
@@ -227,7 +234,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    const rows=await incidents(env.DB,user.id,w,p);
    if(path==='/api/incidents')return json({items:rows});
    if(path==='/api/incident-events'){const id=url.searchParams.get('id');if(!idValid(id)||!rows.some(x=>x.id===id))return error('Incident not found',404);return json({items:await timeline(env.DB,user.id,w,p,id)});}
-   const data=path==='/incidents'?{incidents:rows,policies:await policies(env.DB,user.id,w,p),windows:await windows(env.DB,user.id,w,p),members:await members(env.DB,user.id,w)}:{channels:await channels(env.DB,user.id,w,p),routes:await routes(env.DB,user.id,w,p),deliveries:await deliveries(env.DB,user.id,w,p),destinations:canManage(project.role)?destinations(env,p):[]};
+   const data=path==='/incidents'?{incidents:rows,policies:await policies(env.DB,user.id,w,p),windows:await windows(env.DB,user.id,w,p),members:await members(env.DB,user.id,w)}:{channels:await channels(env.DB,user.id,w,p),routes:await routes(env.DB,user.id,w,p),deliveries:[...await deliveries(env.DB,user.id,w,p),...await sloDeliveries(env.DB,user.id,w,p)].sort((a,b)=>Number((b as {due_at:number}).due_at)-Number((a as {due_at:number}).due_at)).slice(0,100),destinations:canManage(project.role)?destinations(env,p):[]};
    if(path==='/api/alerting')return json(data);
    const monitors=await listMonitors(env.DB,user.id,w,p);
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env),data));
@@ -252,10 +259,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p)}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p)}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);
  }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit|api_key_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env),cleanKeys(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env),cleanKeys(env.DB),sloTick(env),pruneAudit(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

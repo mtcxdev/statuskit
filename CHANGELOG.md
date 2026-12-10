@@ -28,3 +28,5 @@
 - Checkpoint 6B: stateless bearer-authenticated MCP tools, stable configuration identity and create-only config export/preview/import.
 
 - Checkpoint 7A: bounded HTTP workflows, header/body/JSON assertions and observed-check error budgets.
+
+- Checkpoint 7B: scoped LogStream/GitHub integration adapters, transactional entity audit history and objective transition delivery queue.

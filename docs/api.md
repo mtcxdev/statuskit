@@ -60,3 +60,7 @@ curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H 'Content-Type: applica
 ## Advanced HTTP checks and objectives
 
 GET /api/v1/monitors/:id/http-plan reads the configured plan for an HTTP monitor. POST to the same path with `{ "plan": [...] }` (manage scope; paused/draft only). GET /api/v1/monitors/:id/slo returns the observed-check objective report or null. POST with `{ "target_bps": 9900 }` or null to disable. See [advanced monitoring](advanced.md). Config import/export does not include workflows or objectives yet.
+
+## Audit and objective alerts
+
+GET /api/v1/audit returns up to 100 selected project-only audit events to a valid project key. Records do not include actor attribution or secret values. POST /api/v1/monitors/:id/slo-alerts with `{"enabled":1}` or `{"enabled":0}` requires manage scope and enables or disables objective notifications. Objective reports and alerts are not time-weighted SLA availability.

@@ -89,9 +89,9 @@ export async function saveSlo(db:Database,u:string,w:string,p:string,id:string,r
  if(n!==null&&(typeof n!=='number'||!Number.isInteger(n)||n<9000||n>9999))return false;
  return !!await stmt(db,"UPDATE monitors SET slo_since=CASE WHEN ? IS NULL THEN NULL WHEN slo_bps IS ? THEN slo_since ELSE ? END,slo_bps=? WHERE id=? AND workspace_id=? AND project_id=? AND "+member+" RETURNING id",n,n,now,n,id,w,p,w,u).first();
 }
-export interface Advanced {http_plan:string;slo_bps:number|null;slo_since:number|null}
+export interface Advanced {http_plan:string;slo_bps:number|null;slo_since:number|null;slo_alerts:number}
 export function advanced(db:Database,u:string,w:string,p:string,id:string){
- return stmt(db,"SELECT n.http_plan,n.slo_bps,n.slo_since FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND m.user_id=?",id,w,p,u).first<Advanced>();
+ return stmt(db,"SELECT n.http_plan,n.slo_bps,n.slo_since,n.slo_alerts FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND m.user_id=?",id,w,p,u).first<Advanced>();
 }
 export function errorBudget(up:number,down:number,unknown:number,bps:number){
  const measured=up+down,allowed=measured*(10000-bps)/10000;

@@ -1,3 +1,5 @@
+import {auditEvents} from './audit.ts';
+import {setSloAlerts} from './slo-alerts.ts';
 import {advanced,savePlan,saveSlo,sloReport} from './advanced.ts';
 import {approved} from './checks.ts';
 import {exportConfig,previewConfig,applyConfig} from './config.ts';
@@ -58,6 +60,7 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
    const project=await stmt(env.DB,"SELECT id,name,workspace_id FROM projects WHERE id=? AND workspace_id=?",p,w).first();
    return json({project,scope:a.scope});
   }
+  if(path==='/api/v1/audit'&&method==='GET')return json({items:await auditEvents(env.DB,u,w,p,false)});
   if(path==='/api/v1/incidents'&&method==='GET')return json({items:await incidents(env.DB,u,w,p)});
   if(path==='/api/v1/monitors'){
    if(method==='GET'){
@@ -71,7 +74,7 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
    }
    return fail('method_not_allowed',405,{'allow':'GET, POST'});
   }
-  const match=/^\/api\/v1\/monitors\/([a-f0-9]{32})(?:\/(checks|hourly|activate|pause|http-plan|slo))?$/.exec(path);
+  const match=/^\/api\/v1\/monitors\/([a-f0-9]{32})(?:\/(checks|hourly|activate|pause|http-plan|slo|slo-alerts))?$/.exec(path);
   if(!match)return fail('not_found',404);
   const id=match[1],action=match[2]??'';
   const m=await stmt(env.DB,"SELECT id,name,type,target,interval_seconds,timeout_ms,state FROM monitors WHERE id=? AND workspace_id=? AND project_id=?",id,w,p).first<Monitor>();
@@ -89,6 +92,7 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
   if(method==='POST'&&action==='http-plan'){
    const b=await body();return Object.keys(b).length===1&&await savePlan(env.DB,env,u,w,p,id,b.plan,approved)?json({updated:true}):fail('invalid_plan_or_state',409);
   }
+  if(method==='POST'&&action==='slo-alerts'){const b=await body();return Object.keys(b).length===1&&await setSloAlerts(env.DB,u,w,p,id,b.enabled)?json({updated:true}):fail('invalid_configuration',400);}
   if(method==='POST'&&action==='slo'){
    const b=await body();return Object.keys(b).length===1&&await saveSlo(env.DB,u,w,p,id,b.target_bps)?json({updated:true}):fail('invalid_objective',400);
   }

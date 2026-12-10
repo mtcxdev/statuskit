@@ -16,3 +16,5 @@
 - Checkpoint 3B: assignment, monitor routing, escalation/reminders, UTC quiet hours, bounded delivery retention and six additional notification adapters.
 
 - Checkpoint 4A: rollup-based dashboard, monitor inspection, state filters/search/pagination and scoped configuration editing.
+
+- Checkpoint 4B: one-time workspace invitations, member role management, password rotation, session revocation and UTC date/time inputs.

@@ -35,8 +35,12 @@ export async function route(db:Database,u:string,w:string,p:string,id:string,b:R
 export function routes(db:Database,u:string,w:string,p:string){
  return all(db,"SELECT n.id,n.name,n.routing_mode,n.reminder_minutes,n.escalation_minutes,COALESCE((SELECT group_concat(channel_id,',') FROM monitor_channels WHERE monitor_id=n.id),'') AS channels FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u);
 }
+export function minuteInput(v:unknown){
+ if(typeof v==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)){const [h,m]=v.split(':').map(Number);return h*60+m}
+ return v;
+}
 export async function channelPolicy(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>){
- const empty=b.quiet_start===''&&b.quiet_end==='',start=empty?null:integer(b.quiet_start,0,1439),end=empty?null:integer(b.quiet_end,0,1439);
+ const empty=b.quiet_start===''&&b.quiet_end==='',start=empty?null:integer(minuteInput(b.quiet_start),0,1439),end=empty?null:integer(minuteInput(b.quiet_end),0,1439);
  const escalation=integer(b.escalation_only,0,1);
  if(!empty&&(start===null||end===null||start===end)||escalation===null)return false;
  return !!await stmt(db,"UPDATE alert_channels SET quiet_start=?,quiet_end=?,escalation_only=? WHERE id=? AND project_id=? AND "+admin+" RETURNING id",start,end,escalation,id,p,w,u).first();

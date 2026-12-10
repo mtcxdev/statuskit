@@ -37,15 +37,15 @@ export async function session(req:Request,env:Env):Promise<Session|null>{
  const token=readCookie(req);if(!token)return null;
  return stmt(env.DB,'SELECT u.id,u.email,s.hash,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>?',await digest(token),Date.now()).first<Session>();
 }
-async function issue(env:Env,id:string){
+async function issue(env:Env,id:string,expectedHash:string){
  const token=random(32),hash=await digest(token),now=Date.now();
- await batch(env.DB,[
+ const results=await batch(env.DB,[
  stmt(env.DB,'DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE expires_at<=? LIMIT 100)',now),
  stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id),
- stmt(env.DB,'INSERT INTO sessions VALUES (?,?,?)',hash,id,now+SESSION_MS)
- ]);return token;
+ stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?',hash,now+SESSION_MS,id,expectedHash)
+ ]);return results[2].meta?.changes?token:null;
 }
-async function attempt(env:Env,email:string,req:Request){
+export async function attempt(env:Env,email:string,req:Request){
  const now=Date.now(),ip=(req.headers.get('cf-connecting-ip')??'unknown').slice(0,128);
  await run(env.DB,'DELETE FROM auth_attempts WHERE key IN (SELECT key FROM auth_attempts WHERE expires_at<=? LIMIT 100)',now);
  for(const key of ['ip:'+await hmac(env.AUTH_PEPPER!,ip),'mail:'+await hmac(env.AUTH_PEPPER!,email)]){
@@ -64,10 +64,10 @@ export async function authenticate(req:Request,env:Env,input:Record<string,unkno
   if(!signupEnabled(env)||!passwordOf(password)||!await equal(input.code,env.SIGNUP_CODE!))return invalid;
   const id=random(),salt=random(32),hash=await hashPassword(password,salt,env.AUTH_PEPPER!);
   const row=await stmt(env.DB,'INSERT INTO users VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',id,email,salt,hash,ITERATIONS,Date.now()).first<{id:string}>();
-  return row?{token:await issue(env,id)}:invalid;
+  const token=row?await issue(env,id,hash):null;return token?{token}:invalid;
  }
  const row=await stmt(env.DB,'SELECT id,salt,password_hash,iterations FROM users WHERE email=?',email).first<{id:string;salt:string;password_hash:string;iterations:number}>();
  const hash=await hashPassword(password,row?.salt??'0'.repeat(64),env.AUTH_PEPPER!,row?.iterations??ITERATIONS);
  if(!row||!await equal(hash,row.password_hash))return invalid;
- return {token:await issue(env,row.id)};
+ const token=await issue(env,row.id,row.password_hash);return token?{token}:invalid;
 }

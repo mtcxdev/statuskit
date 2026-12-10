@@ -9,7 +9,7 @@ const target='https://example.com/health',now=Date.now();
 const settings={MONITORING_ENABLED:'true',HTTP_TARGETS:JSON.stringify([target])};
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const user='a'.repeat(32),w='b'.repeat(32),p='c'.repeat(32);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(user,'owner@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'Workspace',user,now);

@@ -1,3 +1,5 @@
+import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanInvites} from './team.ts';
+import {sessions,revokeSessions,changePassword} from './account.ts';
 import {rangeOf,filterOf,paginate,projectHours,incidentCount} from './analytics.ts';
 import {editMonitor,renameScope} from './manage.ts';
 import {assign,members,route,routes,channelPolicy} from './routing.ts';
@@ -8,7 +10,7 @@ import {activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts
 import {type Env,run} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
-import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage} from './ui.ts';
+import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
 const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
 const respond=(body:string|null,status=200,type='text/html; charset=utf-8',extra:Record<string,string>={})=>new Response(body,{status,headers:{...headers,'content-type':type,...extra}});
 const json=(body:unknown,status=200)=>respond(JSON.stringify(body),status,'application/json; charset=utf-8');
@@ -49,6 +51,21 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
   if(method==='POST'&&path==='/auth/logout'){
    await run(env.DB,'DELETE FROM sessions WHERE hash=?',user.hash);return redirect('/login',{'set-cookie':cookie('',0)});
+  }
+  if(method==='GET'&&path==='/join')return respond(acceptPage());
+  if(method==='POST'&&path==='/join'){
+   const body=await input(req),w=await acceptInvite(env.DB,user.id,body.token);
+   return w?redirect('/overview?w='+w):error('Invitation invalid, expired or unavailable',409);
+  }
+  if(method==='POST'&&path==='/account/password'){
+   const status=await changePassword(req,env,user,await input(req));
+   return status===200?redirect('/login',{'set-cookie':cookie('',0)}):error(status===429?'Too many attempts. Try again later.':'Password change unavailable or invalid',status);
+  }
+  if(method==='POST'&&path==='/account/sessions'){
+   const body=await input(req);
+   if(body.mode!=='others'&&body.mode!=='all')return error('Invalid session action');
+   await revokeSessions(env,user,body.mode==='all');
+   return body.mode==='all'?redirect('/login',{'set-cookie':cookie('',0)}):redirect('/settings');
   }
   if(method==='POST'&&path==='/workspaces'){
    const b=await input(req),name=nameOf(b.name);if(!name)return error('Invalid workspace name');
@@ -111,6 +128,15 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(!idValid(b.id)||!await editMonitor(env.DB,user.id,w,p,b.id,b))return error('Monitor must be paused or draft; target and type cannot change',409);
     return redirect(pathFor('checks',w,p)+'&id='+b.id);
    }
+   if(path.startsWith('/team/')){
+    if(!canManage(project.role))return error('Forbidden',403);
+    if(path==='/team/invite'){
+     const token=await invite(env.DB,user.id,w,b.email,b.role);
+     return token?respond(invitePage(token,pathFor('settings',w,p))):error('Invitation unavailable or invalid',409);
+    }
+    const ok=idValid(b.id)&&(path==='/team/revoke'?await revokeInvite(env.DB,user.id,w,b.id):path==='/team/member'?await changeMember(env.DB,user.id,w,b.id,b.role):false);
+    return ok?redirect(pathFor('settings',w,p)):error('Member action unavailable',409);
+   }
    if(path==='/settings/rename'){
     if(!canManage(project.role))return error('Forbidden',403);
     return await renameScope(env.DB,user.id,w,p,String(b.kind),b.name)?redirect(pathFor('settings',w,p)):error('Invalid name',400);
@@ -149,10 +175,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);
- }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
+ }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

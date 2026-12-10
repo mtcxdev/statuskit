@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 4A: dashboard and historical analytics**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 4B: workspace teams and account security**, with monitoring disabled by default.
 
 ## Implemented
 
@@ -124,3 +124,9 @@ Keep all provider credentials in the Worker secret. Resend is an optional extern
 ## Checkpoint 4A: dashboard and historical analytics
 
 Overview and monitor inspection now use persistent hourly aggregates, with 24h/7d/30d/90d ranges (24 UTC hourly buckets or 7/30/90 UTC calendar-day buckets including the current partial bucket). Observed success excludes unknown results; latency is a weighted mean across successful measured checks. Empty buckets remain empty, and charts do not connect across missing latency buckets. Recent raw observations remain independent of the selected date range. Monitor list search covers name/type/target and supports state filters and 20-row pagination. Monitor detail offers activation, pause and draft deletion, and editing name, interval and timeout while paused or draft. Type and target are fixed to protect historical identity. Workspace/project administrators can rename their scopes. Existing authentication and permissions are preserved. These are server-rendered pages with no new client runtime dependency. Account recovery, team invitations, broader editing/deletion, and browser-based responsive/visual verification remain pending for subsequent work.
+
+## Checkpoint 4B: workspace teams and account security
+
+Apply migration 0006. Owners can invite admins, members and viewers; admins can invite/manage only members and viewers. Owners cannot be removed or demoted through the console; self-role changes are disallowed. Invitation codes are random, hashed at rest, expire after 48 hours and are consumed atomically with membership creation. Share the code privately out of band with the intended recipient; they must already have an account with the matching email. The current gated registration system does not verify email ownership, so the invitation code is the actual proof of invitation; do not share codes publicly. Invitation redemption rechecks the inviter's authority. Up to 20 live invites and 100 members per workspace. Removing/demoting a member clears their incident assignments. Invitations expire automatically and old records are cleaned in bounded batches. No automatic email invitation delivery, password recovery, email verification, OAuth or TOTP yet.
+
+Password changes require current password, confirmation and a rate-limited authenticated request. Password rotation revokes all sessions atomically, including the current browser; login issuance is fenced against a concurrent change. Settings list session expiration/current status without displaying session hashes, and support revoking other sessions or all sessions. Requests already authorized before revocation may finish. Maintenance and quiet-hour forms use UTC date/time inputs rather than Unix milliseconds/minutes, preserving the existing numeric API inputs. This is still a self-hosted gated preview, not an unrestricted production identity system.

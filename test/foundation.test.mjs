@@ -10,7 +10,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -86,4 +86,65 @@ test('overview charts use rollups and no fabricated uptime',async()=>{
  insert.run(m,Math.floor(now/3600000)*3600000,3,1,5,600,3);
  const res=await get(env,'/overview'+qs({...s,days:'1'}),c),html=await res.text();
  assert.equal(res.status,200);assert.match(html,/75\.00%/);assert.match(html,/200 ms/);assert.match(html,/5 unknown/);assert.match(html,/cell-empty/);
+});
+
+test('invite code single use, correct email and hashed storage',async()=>{
+ const {env,db}=fixture(),owner=await register(env,'owner@example.test','192.0.2.1'),recipient=await register(env,'member@example.test','192.0.2.2'),wrong=await register(env,'wrong@example.test','192.0.2.3'),s=await workspace(env,owner);
+ const r=await post(env,'/team/invite',{...s,email:'MEMBER@example.test',role:'member'},owner);assert.equal(r.status,200);
+ const token=(await r.text()).match(/ski_[a-f0-9]{64}/)[0],row=db.prepare('SELECT * FROM workspace_invites').get();
+ assert.equal(row.token_hash,await digest(token));assert.ok(!JSON.stringify(row).includes(token));assert.equal(row.expires_at-row.created_at,48*3600000);
+ assert.equal((await post(env,'/join',{token},wrong)).status,409);
+ assert.equal((await post(env,'/join',{token},recipient)).status,303);
+ assert.equal((await post(env,'/join',{token},recipient)).status,409);
+ const m=db.prepare('SELECT role FROM memberships WHERE user_id=(SELECT id FROM users WHERE email=?)').get('member@example.test');assert.equal(m.role,'member');
+ const settings=await get(env,'/settings'+qs(s),recipient);assert.equal(settings.status,200);assert.ok(!(await settings.text()).includes('Invite member'));
+});
+test('invite revocation and expiry prevent redemption',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a);
+ const make=async()=>{const r=await post(env,'/team/invite',{...s,email:'b@example.test',role:'viewer'},a);assert.equal(r.status,200);return (await r.text()).match(/ski_[a-f0-9]{64}/)[0]};
+ const token=await make(),id=db.prepare('SELECT id FROM workspace_invites').get().id;
+ assert.equal((await post(env,'/team/revoke',{...s,id},a)).status,303);assert.equal((await post(env,'/join',{token},b)).status,409);
+ const second=await make();db.exec('UPDATE workspace_invites SET expires_at=0 WHERE revoked_at IS NULL');assert.equal((await post(env,'/join',{token:second},b)).status,409);
+});
+test('role restrictions and revoked inviter authority',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),c=await register(env,'c@example.test','192.0.2.3'),s=await workspace(env,a);
+ const id=email=>db.prepare('SELECT id FROM users WHERE email=?').get(email).id;
+ const aid=id('a@example.test'),bid=id('b@example.test'),cid=id('c@example.test');
+ db.prepare("INSERT INTO memberships VALUES (?,?,'admin')").run(s.w,bid);
+ assert.equal((await post(env,'/team/invite',{...s,email:'c@example.test',role:'admin'},b)).status,409);
+ assert.equal((await post(env,'/team/member',{...s,id:aid,role:'remove'},b)).status,409);
+ assert.equal((await post(env,'/team/member',{...s,id:aid,role:'viewer'},a)).status,409);
+ const invite=await post(env,'/team/invite',{...s,email:'c@example.test',role:'viewer'},b);assert.equal(invite.status,200);const token=(await invite.text()).match(/ski_[a-f0-9]{64}/)[0];
+ assert.equal((await post(env,'/team/member',{...s,id:bid,role:'viewer'},a)).status,303);
+ assert.equal((await post(env,'/join',{token},c)).status,409);
+ assert.equal((await post(env,'/team/invite',{...s,email:'c@example.test',role:'member'},b)).status,403);
+ assert.equal((await post(env,'/team/member',{...s,id:bid,role:'remove'},a)).status,303);
+ assert.equal((await get(env,'/overview'+qs(s),b)).status,404);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM memberships').get().n,1);
+});
+test('password rotation rejects wrong password and revokes all sessions',async()=>{
+ const {env,db}=fixture(),c=await register(env),next='new-strong-password-123';
+ const second=await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD}),other=cookieOf(second);assert.equal(second.status,303);
+ assert.equal((await post(env,'/account/password',{current_password:'wrong-password',new_password:next,confirm_password:next},c)).status,400);
+ assert.equal((await post(env,'/account/password',{current_password:PASSWORD,new_password:next,confirm_password:'mismatch'},c)).status,400);
+ const r=await post(env,'/account/password',{current_password:PASSWORD,new_password:next,confirm_password:next},c);assert.equal(r.status,303);assert.equal(r.headers.get('location'),'/login');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n,0);
+ assert.equal((await get(env,'/api/workspaces',other)).status,401);
+ assert.equal((await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD})).status,400);
+ assert.equal((await post(env,'/auth/login',{email:'a@example.test',password:next})).status,303);
+});
+test('session controls keep current or revoke all, no hash in UI',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c);
+ const other=cookieOf(await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD}));
+ const html=await (await get(env,'/settings'+qs(s),c)).text();assert.match(html,/Current session/);assert.match(html,/Other session/);
+ for(const row of db.prepare('SELECT hash FROM sessions').all())assert.ok(!html.includes(row.hash));
+ assert.equal((await post(env,'/account/sessions',{mode:'others'},c)).status,303);
+ assert.equal((await get(env,'/api/workspaces',other)).status,401);assert.equal((await get(env,'/api/workspaces',c)).status,200);
+ assert.equal((await post(env,'/account/sessions',{mode:'all'},c)).status,303);assert.equal((await get(env,'/api/workspaces',c)).status,401);
+});
+test('account mutations reject cross origin',async()=>{
+ const {env}=fixture(),c=await register(env);
+ assert.equal((await post(env,'/account/sessions',{mode:'all'},c,{origin:'https://evil.test'})).status,403);
+ assert.equal((await post(env,'/join',{token:'x'},c,{origin:'https://evil.test'})).status,403);
+ assert.equal((await get(env,'/api/workspaces',c)).status,200);
 });

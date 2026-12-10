@@ -12,8 +12,14 @@ export async function policy(db:Database,u:string,w:string,p:string,id:string,b:
  const row=await stmt(db,"UPDATE monitors SET failure_threshold=?,recovery_threshold=?,depends_on=?,down_streak=0,up_streak=0 WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (?='' OR (EXISTS(SELECT 1 FROM monitors q WHERE q.id=? AND q.workspace_id=? AND q.project_id=? AND q.depends_on IS NULL) AND NOT EXISTS(SELECT 1 FROM monitors q WHERE q.depends_on=monitors.id))) RETURNING id",failure,recovery,parent||null,id,w,p,w,u,parent,parent,w,p).first();
  return !!row;
 }
+export function utcInput(value:unknown){
+ if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)){
+  const n=Date.parse(value+'Z');return Number.isFinite(n)&&new Date(n).toISOString().slice(0,16)===value?n:null;
+ }
+ return value;
+}
 export async function maintenance(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>,now=Date.now()){
- const start=integer(b.starts_at,now-60000,now+365*86400000),end=integer(b.ends_at,now+1,now+365*86400000),reason=message(b.reason,240);
+ const start=integer(utcInput(b.starts_at),now-60000,now+365*86400000),end=integer(utcInput(b.ends_at),now+1,now+365*86400000),reason=message(b.reason,240);
  if(start===null||end===null||end<=start||end-start>30*86400000||!reason)return false;
  const r=await stmt(db,"INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at) SELECT ?,id,?,?,?,? FROM monitors WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (SELECT COUNT(*) FROM maintenance_windows WHERE monitor_id=? AND ends_at>?)<20 RETURNING id",random(),start,end,reason,now,id,w,p,w,u,id,now).first();
  return !!r;

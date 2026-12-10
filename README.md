@@ -59,7 +59,7 @@ See [roadmap](docs/roadmap.md). StatusKit is inspired by OpenUptime's documented
 
 ## Verification
 
-All 104 source-level tests passed on Node.js 24.22.1 at commit e9b5804, using real in-memory SQLite with a simulated D1 binding and mocked network responses (59 foundation tests plus 45 monitoring tests). The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.
+All 141 source-level tests passed on Node.js 24.22.1 at commit 6ec404b, using real in-memory SQLite, simulated D1, mocked Worker network responses and local TCP socket/HTTP probe fixtures (104 previous tests plus 37 new adapter tests). The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.
 
 ## Enable monitoring (checkpoint 2A)
 

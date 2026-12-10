@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -404,4 +404,36 @@ test('config scope and existing monitor export round trip',async()=>{
  assert.equal((await (await apiRequest(env,other,'/config')).json()).monitors.length,0);
  assert.equal((await (await apiRequest(env,other,'/config/import','POST',exported)).json()).created,1);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,2);
+});
+
+test('advanced HTTP plan configuration and execution require approved targets and paused/draft state',async()=>{
+ const first='https://example.com/health',second='https://example.com/ready';
+ const {env,db}=fixture({MONITORING_ENABLED:'true',HTTP_TARGETS:JSON.stringify([first,second])}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ const made=await (await apiRequest(env,k,'/monitors','POST',{name:'API',type:'http',target:first})).json(),id=made.id,path='/monitors/'+id;
+ const plan=[{url:first,method:'GET',statuses:[200],assertions:[{kind:'json_equals',path:'/ok',value:true}]},{url:second,method:'HEAD',statuses:[204],assertions:[]}];
+ assert.equal((await apiRequest(env,k,path+'/http-plan','POST',{plan:[...plan,{...plan[1],url:'https://unapproved.com/'}]})).status,409);
+ assert.equal((await apiRequest(env,k,path+'/http-plan','POST',{plan})).status,200);
+ assert.deepEqual((await (await apiRequest(env,k,path+'/http-plan')).json()).plan,plan);
+ assert.equal((await apiRequest(env,k,path+'/activate','POST',{keyword:'legacy'})).status,409);
+ assert.equal((await apiRequest(env,k,path+'/activate','POST',{})).status,200);
+ assert.equal((await apiRequest(env,k,path+'/http-plan','POST',{plan:[]})).status,409);
+ const {tick}=await import('../src/checks.ts');const calls=[];
+ await tick(env,async(u,i)=>{calls.push([u,i.method]);return u===first?Response.json({ok:true}):new Response(null,{status:204})});
+ assert.deepEqual(calls,[[first,'GET'],[second,'HEAD']]);assert.equal(db.prepare('SELECT code FROM check_results').get().code,'http_plan_passed');
+ assert.equal((await apiRequest(env,k,path+'/pause','POST')).status,200);
+ assert.equal((await apiRequest(env,k,path+'/http-plan','POST',{plan:[]})).status,200);
+});
+test('advanced objective scopes, reporting window, reset and disabled state',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s),read=await apiKey(env,c,s,'read');
+ const id=(await (await apiRequest(env,k,'/monitors','POST',{name:'API',type:'heartbeat'})).json()).id,path='/monitors/'+id;
+ assert.equal((await apiRequest(env,read,path+'/slo','POST',{target_bps:9900})).status,403);
+ assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:10000})).status,400);
+ assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:9900})).status,200);
+ const end=Math.floor(Date.now()/3600000)*3600000;
+ db.prepare('UPDATE monitors SET slo_since=? WHERE id=?').run(end-7200000,id);
+ const insert=db.prepare('INSERT INTO check_hourly(monitor_id,hour,up_count,down_count,unknown_count,latency_sum,latency_count) VALUES (?,?,?,?,?,?,?)');
+ insert.run(id,end-3600000,98,2,5,0,0);insert.run(id,end,1000,0,0,0,0);
+ const data=await (await apiRequest(env,read,path+'/slo')).json();assert.equal(data.slo.measured,100);assert.equal(data.slo.unknown,5);assert.equal(data.slo.breached,true);assert.equal(data.slo.remaining,-1);
+ assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:9900})).status,200);assert.equal(db.prepare('SELECT slo_since FROM monitors').get().slo_since,end-7200000);
+ assert.equal((await apiRequest(env,k,path+'/slo','POST',{target_bps:null})).status,200);assert.equal((await (await apiRequest(env,read,path+'/slo')).json()).slo,null);
 });

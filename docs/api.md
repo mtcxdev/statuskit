@@ -56,3 +56,7 @@ curl -H "Authorization: Bearer $STATUSKIT_KEY" "$STATUSKIT_URL/api/v1/config?pag
 curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H 'Content-Type: application/json' --data-binary @monitors.json "$STATUSKIT_URL/api/v1/config/preview"
 curl -X POST -H "Authorization: Bearer $STATUSKIT_KEY" -H 'Content-Type: application/json' --data-binary @monitors.json "$STATUSKIT_URL/api/v1/config/import"
 ```
+
+## Advanced HTTP checks and objectives
+
+GET /api/v1/monitors/:id/http-plan reads the configured plan for an HTTP monitor. POST to the same path with `{ "plan": [...] }` (manage scope; paused/draft only). GET /api/v1/monitors/:id/slo returns the observed-check objective report or null. POST with `{ "target_bps": 9900 }` or null to disable. See [advanced monitoring](advanced.md). Config import/export does not include workflows or objectives yet.

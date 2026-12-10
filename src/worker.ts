@@ -1,3 +1,4 @@
+import {advanced,savePlan,saveSlo,sloReport} from './advanced.ts';
 import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
 import {apiKeyPage} from './ui.ts';
@@ -13,7 +14,7 @@ import {assign,members,route,routes,channelPolicy} from './routing.ts';
 import {incidents,incidentAction,timeline,policy,policies,maintenance,windows,cancelMaintenance} from './incidents.ts';
 import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,destinations} from './alerts.ts';
 import {hourly} from './rollups.ts';
-import {activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
+import {approved,activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
 import {type Env,run} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
@@ -167,6 +168,12 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(!result)return error('Monitor cannot be activated. Check deployment enablement, supported adapter and approved target.',409);
     return result.token?respond(heartbeatPage(result.token,pathFor('monitors',w,p))):redirect(pathFor('monitors',w,p));
    }
+   if(path==='/monitors/http-plan'||path==='/monitors/slo'){
+    if(!canEdit(project.role))return error('Forbidden',403);
+    if(!idValid(b.id))return error('Monitor not found',404);
+    const ok=path==='/monitors/http-plan'?await savePlan(env.DB,env,user.id,w,p,b.id,b.plan,approved):await saveSlo(env.DB,user.id,w,p,b.id,b.target_bps);
+    return ok?redirect(pathFor('checks',w,p)+'&id='+b.id):error('Invalid configuration or monitor state',409);
+   }
    if(path==='/monitors/edit'){
     if(!canEdit(project.role))return error('Forbidden',403);
     if(!idValid(b.id)||!await editMonitor(env.DB,user.id,w,p,b.id,b))return error('Monitor must be paused or draft; target and type cannot change',409);
@@ -225,13 +232,14 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    const monitors=await listMonitors(env.DB,user.id,w,p);
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env),data));
   }
-  if(method==='GET'&&['/overview','/monitors','/settings','/status-pages','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly'].includes(path)){
+  if(method==='GET'&&['/overview','/monitors','/settings','/status-pages','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly','/api/slo'].includes(path)){
    if(path==='/api/projects')return json({projects});
    const monitors=await listMonitors(env.DB,user.id,w,p);
    if(path==='/api/monitors')return json({monitors,monitoring:enabled(env)});
-   if(path==='/api/checks'||path==='/checks'||path==='/api/hourly'){
+   if(path==='/api/checks'||path==='/checks'||path==='/api/hourly'||path==='/api/slo'){
     const id=url.searchParams.get('id'),m=monitors.find(x=>x.id===id);
     if(!m)return error('Monitor not found',404);
+    if(path==='/api/slo')return json({slo:await sloReport(env.DB,user.id,w,p,m.id)});
     if(path==='/api/hourly'){
      const days=Number(url.searchParams.get('days')??'7');
      if(![1,7,30,90].includes(days))return json({error:'Invalid range'},400);
@@ -240,7 +248,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     const rows=await history(env.DB,user.id,w,p,m.id);
     if(path==='/api/checks')return json({items:rows});
     const days=rangeOf(url.searchParams.get('days')),now=Date.now(),hours=await projectHours(env.DB,user.id,w,p,days,now,m.id);
-    return respond(dashboard('checks',user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),{monitor:m,rows,hours,days,now}));
+    return respond(dashboard('checks',user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),{monitor:m,rows,hours,days,now,advanced:await advanced(env.DB,user.id,w,p,m.id),slo:await sloReport(env.DB,user.id,w,p,m.id,now)}));
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);

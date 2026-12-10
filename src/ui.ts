@@ -34,7 +34,16 @@ export function dashboard(pageName:string,email:string,workspaces:Workspace[],wo
   const filter=(extra.filter??filterOf(new URLSearchParams())) as ReturnType<typeof filterOf>,paging=paginate(monitors,filter);
   content='<div class="heading"><div><h1>Monitors</h1><p class="muted">'+esc(project.name)+' · '+monitors.length+' configured</p></div></div>'+(!monitoring?'<div class="notice">Monitoring is disabled by the operator.</div>':'')+draft+monitorTable(paging.items,filter,paging,w,p);
  }
- if(pageName==='checks')content=monitorDetail(extra.monitor as Monitor,extra.rows as CheckRow[],extra.hours as Hour[],Number(extra.days),Number(extra.now),w,p,editor,monitoring);
+ if(pageName==='checks'){
+  const monitor=extra.monitor as Monitor,a=extra.advanced as import('./advanced.ts').Advanced|null,slo=extra.slo as Awaited<ReturnType<typeof import('./advanced.ts').sloReport>>;
+  content=monitorDetail(monitor,extra.rows as CheckRow[],extra.hours as Hour[],Number(extra.days),Number(extra.now),w,p,editor,monitoring);
+  if(a){
+   const hidden=scope+h('id',monitor.id),editable=editor&&['draft','paused'].includes(monitor.state);
+   const fmt=(n:number|null,suffix='')=>n===null?'—':n.toFixed(2)+suffix;
+   content+='<section class="card"><h2>Service-level objective</h2><p class="muted">Observed success over the latest 720 completed UTC hourly buckets, since the target was set. Missing observations are not measured uptime.</p>'+(slo?'<div class="metrics"><div class="metric"><small>Target</small><strong>'+fmt(slo.target_bps/100,'%')+'</strong></div><div class="metric"><small>Observed success</small><strong>'+fmt(slo.success,'%')+'</strong></div><div class="metric"><small>Remaining failed-check budget</small><strong>'+fmt(slo.remaining)+'</strong></div></div><p>'+ (slo.breached===null?'No determinate checks':slo.breached?'Objective breached':'Within objective')+' · '+slo.measured+' measured · '+slo.unknown+' unknown</p>':'<p class="muted">No objective configured.</p>')+(editor?form('/monitors/slo',hidden+label('target_bps','Target in basis points (9900 = 99%; blank disables)','type="number" min="9000" max="9999" value="'+(a.slo_bps??'')+'"')+button('Save objective')):'')+'</section>';
+   if(monitor.type==='http')content+='<section class="card"><h2>HTTP assertions and workflow</h2><p class="muted">Up to three approved GET/HEAD steps. First URL must match the monitor target. Empty array restores the default GET check. No credentials or scripts.</p>'+(editable?form('/monitors/http-plan',hidden+'<label>Workflow JSON<textarea name="plan" maxlength="6000" rows="10" required>'+esc(a.http_plan)+'</textarea></label>'+button('Save workflow')):'<pre>'+esc(JSON.stringify(JSON.parse(a.http_plan),null,2))+'</pre>')+'</section>';
+  }
+ }
  if(pageName==='incidents'){
   const memberRows=(extra.members??[]) as {id:string;email:string}[];
   const items=(extra.incidents??[]) as import('./incidents.ts').Incident[];

@@ -26,3 +26,5 @@
 - Checkpoint 6A: scoped expiring API keys, hashed storage, rate limits, revocation and versioned REST monitor management.
 
 - Checkpoint 6B: stateless bearer-authenticated MCP tools, stable configuration identity and create-only config export/preview/import.
+
+- Checkpoint 7A: bounded HTTP workflows, header/body/JSON assertions and observed-check error budgets.

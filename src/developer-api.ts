@@ -1,3 +1,5 @@
+import {advanced,savePlan,saveSlo,sloReport} from './advanced.ts';
+import {approved} from './checks.ts';
 import {exportConfig,previewConfig,applyConfig} from './config.ts';
 import {all,stmt,run,type Database,type Env} from './db.ts';
 import {random,digest} from './auth.ts';
@@ -69,18 +71,26 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
    }
    return fail('method_not_allowed',405,{'allow':'GET, POST'});
   }
-  const match=/^\/api\/v1\/monitors\/([a-f0-9]{32})(?:\/(checks|hourly|activate|pause))?$/.exec(path);
+  const match=/^\/api\/v1\/monitors\/([a-f0-9]{32})(?:\/(checks|hourly|activate|pause|http-plan|slo))?$/.exec(path);
   if(!match)return fail('not_found',404);
   const id=match[1],action=match[2]??'';
   const m=await stmt(env.DB,"SELECT id,name,type,target,interval_seconds,timeout_ms,state FROM monitors WHERE id=? AND workspace_id=? AND project_id=?",id,w,p).first<Monitor>();
   if(!m)return fail('not_found',404);
   if(method==='GET'){
    if(!action)return json({monitor:m});
+   if(action==='http-plan')return m.type==='http'?json({plan:JSON.parse((await advanced(env.DB,u,w,p,id))?.http_plan??'[]')}):fail('not_http_monitor',409);
+   if(action==='slo')return json({slo:await sloReport(env.DB,u,w,p,id)});
    if(action==='checks')return json({items:await history(env.DB,u,w,p,id)});
    if(action==='hourly'){
     const days=Number(url.searchParams.get('days')??'7');if(![1,7,30,90].includes(days))return fail('invalid_range',400);
     return json({items:await hourly(env.DB,u,w,p,id,days),days});
    }
+  }
+  if(method==='POST'&&action==='http-plan'){
+   const b=await body();return Object.keys(b).length===1&&await savePlan(env.DB,env,u,w,p,id,b.plan,approved)?json({updated:true}):fail('invalid_plan_or_state',409);
+  }
+  if(method==='POST'&&action==='slo'){
+   const b=await body();return Object.keys(b).length===1&&await saveSlo(env.DB,u,w,p,id,b.target_bps)?json({updated:true}):fail('invalid_objective',400);
   }
   if(method==='PATCH'&&!action){
    const b=await body();

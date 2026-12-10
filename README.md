@@ -7,10 +7,10 @@ Cloudflare-first monitoring and incident communication platform. Open-source, MI
 - Email/password sign-up (operator registration code required), login, hashed revocable eight-hour sessions and rate limits.
 - Multiple workspaces and projects; default project on creation; membership role model and server-side ownership checks.
 - Overview, monitor drafts and settings with responsive server-rendered TypeScript UI and light/dark theme.
-- Draft schema for HTTP, TCP, DNS, WebSocket, heartbeat, PostgreSQL, MySQL, Redis, domain, EVM, Solana, MCP and SSL. Drafts do not make network requests; HTTP, DNS, heartbeat, EVM, Solana, domain, TCP, Redis, WebSocket and SSL can be activated when configured.
+- Draft schema for HTTP, TCP, DNS, WebSocket, heartbeat, PostgreSQL, MySQL, Redis, domain, EVM, Solana, MCP and SSL. Drafts do not make network requests; all 13 monitor types can be activated when configured.
 - D1 migration, local SQLite integration tests and CI.
 
-The initial UI is intentionally server-rendered, with no React or Hono dependency yet. Scheduled HTTP, DNS A-record, heartbeat, EVM/Solana RPC, RDAP domain expiration, and optional TCP/Redis/WebSocket/TLS probe checks are implemented; incidents, alert delivery and public status pages are not yet implemented. The console reports observed check success, not time-based uptime. Do not deploy as an unrestricted public signup service; email verification, password recovery, OAuth, TOTP, membership invitations and independent security review are pending. Workspace-level membership is enforced; project-specific membership grants are not yet implemented.
+The initial UI is intentionally server-rendered, with no React or Hono dependency yet. Scheduled HTTP, DNS A-record, heartbeat, EVM/Solana RPC, RDAP domain expiration, MCP reachability, and optional TCP/Redis/WebSocket/TLS/PostgreSQL/MySQL probe checks are implemented; incidents, alert delivery and public status pages are not yet implemented. The console reports observed check success, not time-based uptime. Do not deploy as an unrestricted public signup service; email verification, password recovery, OAuth, TOTP, membership invitations and independent security review are pending. Workspace-level membership is enforced; project-specific membership grants are not yet implemented.
 
 ## Local setup
 
@@ -47,7 +47,7 @@ Open the localhost URL printed by Wrangler. Register using the code, create a wo
 5. Set secrets: `npx wrangler secret put AUTH_PEPPER` and `npx wrangler secret put SIGNUP_CODE`. Use independent random values; do not reuse development secrets.
 6. Visit the Workers HTTPS URL. Sign up and create a workspace. Remove SIGNUP_CODE after onboarding to disable new registrations.
 
-D1 is the only required persistent service for this checkpoint. Cron Triggers invoke a bounded D1-backed scheduler; Durable Objects, optional Queues and probes remain future scaling work. Cloudflare runtime and costs depend on usage. No external Postgres/Hyperdrive is needed here. See [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/).
+D1 is the only required persistent service for this checkpoint. Cron Triggers invoke a bounded D1-backed scheduler; Optional external probes are included; Durable Objects and optional Queues remain future scaling work. Cloudflare runtime and costs depend on usage. No external Postgres/Hyperdrive is needed here. See [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/).
 
 ## Security boundaries
 
@@ -59,7 +59,7 @@ See [roadmap](docs/roadmap.md). StatusKit is inspired by OpenUptime's documented
 
 ## Verification
 
-All 141 source-level tests passed on Node.js 24.22.1 at commit 6ec404b, using real in-memory SQLite, simulated D1, mocked Worker network responses and local TCP socket/HTTP probe fixtures (104 previous tests plus 37 new adapter tests). The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.
+All 174 source-level tests passed on Node.js 24.22.1 at commit 0c9d5b2, using real in-memory SQLite, simulated D1, mocked Worker network responses and local TCP socket/HTTP probe fixtures (141 previous tests plus 33 new tests). The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.
 
 ## Enable monitoring (checkpoint 2A)
 

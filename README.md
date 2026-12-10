@@ -59,7 +59,7 @@ See [roadmap](docs/roadmap.md). StatusKit is inspired by OpenUptime's documented
 
 ## Verification
 
-All 243 source-level tests passed on Node.js 24.22.1 at commit ed08c53, using real in-memory SQLite, simulated D1, mocked Worker network responses and local TCP socket/HTTP probe fixtures (237 previous tests plus six developer API integration tests). No live subscriber emails were sent. No live notifications were sent. The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.
+All 249 source-level tests passed on Node.js 24.22.1 at commit fb8c209, using real in-memory SQLite, simulated D1, mocked Worker network responses and local TCP socket/HTTP probe fixtures (243 previous tests plus six MCP and configuration integration tests). No live subscriber emails were sent. No live notifications were sent. The test environment lacked npm and tsc. Compiler typechecking, npm install, hosted CI, real Wrangler runtime, visual browser audit and deployment remain unverified.
 
 ## Enable monitoring (checkpoint 2A)
 
@@ -149,7 +149,7 @@ Confirmed subscribers receive manually published announcements only; automatic m
 
 ## Developer API (checkpoint 6A)
 
-Apply migration 0009. Workspace owners and admins can create project-scoped, expiring API keys in Settings. Only the initial creation response reveals the token. Keys are hashed at rest, read-only or monitor-management scoped, limited to 20 active keys per project, 1–90 day lifetime and 60 requests per fixed UTC minute per key. Creator removal, demotion below admin, or password rotation permanently revokes their keys. Revocation blocks subsequent requests; requests already authorized may finish. No browser session is accepted as API authentication. See [Developer API reference](docs/api.md). Keys cannot bypass activation allowlists or global monitoring disablement. MCP access and configuration import/export remain pending.
+Apply migration 0009. Workspace owners and admins can create project-scoped, expiring API keys in Settings. Only the initial creation response reveals the token. Keys are hashed at rest, read-only or monitor-management scoped, limited to 20 active keys per project, 1–90 day lifetime and 60 requests per fixed UTC minute per key. Creator removal, demotion below admin, or password rotation permanently revokes their keys. Revocation blocks subsequent requests; requests already authorized may finish. No browser session is accepted as API authentication. See [Developer API reference](docs/api.md). Keys cannot bypass activation allowlists or global monitoring disablement. See checkpoint 6B below for MCP and configuration import/export.
 
 ## Checkpoint 6B: MCP and configuration as code
 

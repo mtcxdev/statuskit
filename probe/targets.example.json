@@ -24,5 +24,17 @@
     "target": "api.example.com",
     "host": "api.example.com",
     "port": 443
+  },
+  {
+    "type": "postgres",
+    "target": "db.example.com:5432",
+    "host": "db.example.com",
+    "port": 5432
+  },
+  {
+    "type": "mysql",
+    "target": "db.example.com:3306",
+    "host": "db.example.com",
+    "port": 3306
   }
 ]

@@ -4,7 +4,7 @@ import http from 'node:http';
 import {randomBytes,createHash,timingSafeEqual} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-const types=['tcp','redis','websocket','ssl'];
+const types=['tcp','redis','websocket','ssl','postgres','mysql'];
 const result=(status,code,latency_ms=0)=>({status,code,latency_ms});
 export function loadTargets(raw){
  const a=JSON.parse(raw);
@@ -15,6 +15,7 @@ export function loadTargets(raw){
   const key=JSON.stringify([x.type,x.target]);if(seen.has(key))throw Error('Duplicate target');seen.add(key);
   const path=x.path??'/';
   if(typeof path!=='string'||!path.startsWith('/')||path.length>1024||/[\x00-\x20\x7f]/.test(path))throw Error('Invalid path');
+  if(['postgres','mysql'].includes(x.type)&&x.tls===true)throw Error('Database reachability probes do not negotiate TLS');
   if(x.tls!==undefined&&typeof x.tls!=='boolean')throw Error('Invalid TLS setting');
   if(x.servername!==undefined&&(typeof x.servername!=='string'||!/^[a-zA-Z0-9.-]{1,253}$/.test(x.servername)))throw Error('Invalid server name');
   return Object.freeze({type:x.type,target:x.target,host:x.host,port:x.port,path,tls:x.type==='ssl'||x.tls===true,servername:x.servername??x.host});
@@ -37,6 +38,7 @@ export async function check(target,timeout=5000){
     if(expires<=Date.now())return finish('down','tls_expired');
     return finish('up',expires-Date.now()<=30*86400000?'tls_expiry_within_30d':'tls_valid');
    }
+   if(target.type==='postgres')socket.write(Buffer.from([0,0,0,8,4,210,22,47]));
    if(target.type==='redis')socket.write('*1\r\n$4\r\nPING\r\n');
    if(target.type==='websocket'){
     const host=net.isIP(target.servername)===6?'['+target.servername+']':target.servername;
@@ -48,8 +50,22 @@ export async function check(target,timeout=5000){
    socket.on('error',e=>finish('down',target.type==='ssl'&&e.code==='CERT_HAS_EXPIRED'?'tls_expired':failCode));
    socket.on('end',()=>finish('down',failCode));socket.on('close',()=>finish('down',failCode));
    socket.on('data',chunk=>{
-    if(buffer.length+chunk.length>8192)return finish('down',target.type==='redis'?'redis_invalid_response':'websocket_invalid_response');
+    if(buffer.length+chunk.length>8192)return finish('down',target.type+'_invalid_response');
     buffer=Buffer.concat([buffer,chunk]);
+    if(target.type==='postgres'){
+     return buffer.length===1&&(buffer[0]===83||buffer[0]===78)?finish('up','postgres_reachable'):finish('down','postgres_invalid_response');
+    }
+    if(target.type==='mysql'){
+     if(buffer.length<4)return;
+     const length=buffer.readUIntLE(0,3);
+     if(length<1||length>8188||buffer[3]!==0)return finish('down','mysql_invalid_response');
+     if(buffer.length<4+length)return;
+     const payload=buffer.subarray(4,4+length);
+     if(payload[0]===255&&payload.length>=3)return finish('unknown','mysql_refused');
+     const end=payload.indexOf(0,1);
+     if(payload[0]!==10||end<2||payload.length<end+16||!payload.subarray(1,end).every(b=>b>=32&&b<=126)||payload[end+13]!==0)return finish('down','mysql_invalid_response');
+     return finish('up','mysql_reachable');
+    }
     if(target.type==='redis'){
      const end=buffer.indexOf('\r\n');if(end<0)return;
      const line=buffer.subarray(0,end).toString('ascii');

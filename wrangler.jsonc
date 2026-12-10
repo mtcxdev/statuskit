@@ -21,6 +21,9 @@
     "HTTP_TARGETS": "[]",
     "RDAP_TARGETS": "[]",
     "PROBE_TARGETS": "[]",
-    "PROBE_URL": ""
+    "PROBE_URL": "",
+    "MCP_PROTOCOL": "2025-11-25",
+    "REGION_PROBES": "{}",
+    "REGION_RULES": "[]"
   }
 }

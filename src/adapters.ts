@@ -1,6 +1,6 @@
 import type {Env} from './db.ts';
 import type {ScheduledMonitor,CheckResult} from './checks.ts';
-export const probeTypes=['tcp','redis','websocket','ssl'] as const;
+export const probeTypes=['tcp','redis','websocket','ssl','postgres','mysql'] as const;
 export type Fetcher=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
 type Approved=(raw:string,env:Env)=>string|null;
 type SafeURL=(raw:string)=>string|null;
@@ -39,7 +39,7 @@ export function classifyRDAP(domain:string,v:unknown,now:number):CheckResult{
  const days=(dates[0]-now)/86400000;
  return days<=0?out('down','domain_expired'):days<=30?out('up','domain_expiry_within_30d'):out('up','domain_registered');
 }
-const codes=new Set(['tcp_connected','tcp_failed','redis_pong','redis_auth_required','redis_invalid_response','redis_failed','websocket_upgraded','websocket_invalid_response','websocket_failed','tls_valid','tls_expiry_within_30d','tls_expired','tls_invalid','probe_timeout','probe_busy','probe_error','probe_not_configured']);
+const codes=new Set(['postgres_reachable','postgres_invalid_response','postgres_failed','mysql_reachable','mysql_invalid_response','mysql_failed','mysql_refused','tcp_connected','tcp_failed','redis_pong','redis_auth_required','redis_invalid_response','redis_failed','websocket_upgraded','websocket_invalid_response','websocket_failed','tls_valid','tls_expiry_within_30d','tls_expired','tls_invalid','probe_timeout','probe_busy','probe_error','probe_not_configured']);
 export async function extended(m:ScheduledMonitor,env:Env,fetcher:Fetcher,signal:AbortSignal,approved:Approved,safe:SafeURL,now:number):Promise<CheckResult>{
  const start=Date.now(),latency=()=>Math.max(0,Date.now()-start);
  const measured=(r:CheckResult)=>({...r,latency_ms:latency()});
@@ -66,10 +66,10 @@ export async function extended(m:ScheduledMonitor,env:Env,fetcher:Fetcher,signal
   if(!r.ok){void r.body?.cancel().catch(()=>{});return out('unknown','probe_unavailable')}
   const v=await jsonBody(r,4096);
   if(!record(v)||!['up','down','unknown'].includes(String(v.status))||typeof v.code!=='string'||!codes.has(v.code)||typeof v.latency_ms!=='number'||!Number.isSafeInteger(v.latency_ms)||v.latency_ms<0||v.latency_ms>60000)return out('unknown','probe_invalid_response');
-  const expected=v.code.startsWith('tcp_')?'tcp':v.code.startsWith('redis_')?'redis':v.code.startsWith('websocket_')?'websocket':v.code.startsWith('tls_')?'ssl':null;
+  const expected=v.code.startsWith('tcp_')?'tcp':v.code.startsWith('redis_')?'redis':v.code.startsWith('websocket_')?'websocket':v.code.startsWith('tls_')?'ssl':v.code.startsWith('postgres_')?'postgres':v.code.startsWith('mysql_')?'mysql':null;
   if(expected&&expected!==m.type)return out('unknown','probe_invalid_response');
-  const successes=['tcp_connected','redis_pong','websocket_upgraded','tls_valid','tls_expiry_within_30d'];
-  const unknown=['probe_busy','probe_error','probe_not_configured','redis_auth_required'];
+  const successes=['postgres_reachable','mysql_reachable','tcp_connected','redis_pong','websocket_upgraded','tls_valid','tls_expiry_within_30d'];
+  const unknown=['mysql_refused','probe_busy','probe_error','probe_not_configured','redis_auth_required'];
   const status=successes.includes(v.code)?'up':unknown.includes(v.code)?'unknown':'down';
   if(v.status!==status)return out('unknown','probe_invalid_response');
   return out(status,v.code,v.latency_ms);

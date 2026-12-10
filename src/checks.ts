@@ -1,10 +1,12 @@
+import {mcpCheck} from './mcp.ts';
+import {regionalCheck,regionConfig} from './regions.ts';
 import {extended,probeTypes,probeEndpoint,rdapEndpoint} from './adapters.ts';
 import {all,stmt,batch,type Env,type Database} from './db.ts';
 import {random,digest} from './auth.ts';
-export const activeTypes=['http','dns','heartbeat','evm','solana','domain',...probeTypes] as const;
+export const activeTypes=['http','dns','heartbeat','evm','solana','domain','mcp',...probeTypes] as const;
 export const enabled=(env:Env)=>env.MONITORING_ENABLED==='true';
 export const GRACE_MS=60000,MAX_PER_TICK=4,LEASE_MS=120000,MAX_RESPONSE=65536;
-export type CheckResult={status:'up'|'down'|'unknown';latency_ms:number|null;code:string};
+export type CheckResult={status:'up'|'down'|'unknown';latency_ms:number|null;code:string;regions?:{id:string;status:'up'|'down'|'unknown';latency_ms:number|null;code:string}[]};
 export interface ScheduledMonitor {id:string;type:string;target:string;interval_seconds:number;timeout_ms:number;keyword:string;next_check_at:number;lease_id:string;heartbeat_at:number|null}
 type Fetcher=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
 const result=(status:CheckResult['status'],code:string,latency_ms:number|null=null):CheckResult=>({status,code,latency_ms});
@@ -29,7 +31,7 @@ export function approved(raw:string,env:Env){
  }catch{return null}
 }
 export function activationAllowed(m:{type:string;target:string},env:Env){
- return enabled(env)&&(['http','evm','solana'].includes(m.type)?!!approved(m.target,env):m.type==='dns'?!!dnsName(m.target):m.type==='domain'?!!dnsName(m.target)&&!!rdapEndpoint(m.target,env,safeURL):m.type==='heartbeat'?true:!!probeEndpoint(m.type,m.target,env,safeURL));
+ return enabled(env)&&(['http','evm','solana','mcp'].includes(m.type)?!!approved(m.target,env):m.type==='dns'?!!dnsName(m.target):m.type==='domain'?!!dnsName(m.target)&&!!rdapEndpoint(m.target,env,safeURL):m.type==='heartbeat'?true:!!probeEndpoint(m.type,m.target,env,safeURL));
 }
 async function boundedBody(r:Response,limit=MAX_RESPONSE){
  const reader=r.body?.getReader();if(!reader)return '';
@@ -71,6 +73,7 @@ export async function execute(m:ScheduledMonitor,env:Env,fetcher:Fetcher=fetch,n
    if(!Array.isArray(data.Answer)||!data.Answer.some((a:unknown)=>a&&typeof a==='object'&&(a as {type?:number}).type===1))return result('down','dns_no_a_record',elapsed());
    return result('up','dns_a_record',elapsed());
   }
+  if(m.type==='mcp'){const url=approved(m.target,env);return url?await mcpCheck(url,env,fetcher,controller.signal):result('unknown','target_not_approved')}
   return await extended(m,env,fetcher,controller.signal,approved,safeURL,now);
  }catch(e){return result(m.type==='dns'?'unknown':'down',timedOut?'timeout':e instanceof Error&&e.message==='response_limit'?'response_limit':'network_error',elapsed())}
  finally{clearTimeout(timer)}
@@ -96,7 +99,7 @@ export async function heartbeat(req:Request,env:Env){
 }
 export async function claim(db:Database,now:number,limit=MAX_PER_TICK){
  const lease=random();
- return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl') ORDER BY next_check_at,id LIMIT ?) RETURNING id,type,target,interval_seconds,timeout_ms,keyword,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
+ return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl','postgres','mysql','mcp') ORDER BY next_check_at,id LIMIT ?) RETURNING id,type,target,interval_seconds,timeout_ms,keyword,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
 }
 export async function finish(db:Database,m:ScheduledMonitor,r:CheckResult,now:number){
  // Fence writes by lease, slot and current state. Pausing invalidates the lease.
@@ -104,7 +107,7 @@ export async function finish(db:Database,m:ScheduledMonitor,r:CheckResult,now:nu
  const next=now+m.interval_seconds*1000;
  const guard="id=? AND lease_id=? AND next_check_at=? AND lease_until>? AND state IN ('unknown','up','down','degraded')";
  await batch(db,[
-  stmt(db,"INSERT INTO check_results (monitor_id,slot,checked_at,status,latency_ms,code) SELECT id,?,?,?,?,? FROM monitors WHERE "+guard+" ON CONFLICT(monitor_id,slot) DO NOTHING",m.next_check_at,now,r.status,r.latency_ms,r.code,m.id,m.lease_id,m.next_check_at,now),
+  stmt(db,"INSERT INTO check_results (monitor_id,slot,checked_at,status,latency_ms,code,regions) SELECT id,?,?,?,?,?,? FROM monitors WHERE "+guard+" ON CONFLICT(monitor_id,slot) DO NOTHING",m.next_check_at,now,r.status,r.latency_ms,r.code,JSON.stringify(r.regions??[]),m.id,m.lease_id,m.next_check_at,now),
   stmt(db,"UPDATE monitors SET state=?,next_check_at=?,lease_id=NULL,lease_until=NULL WHERE "+guard,r.status,next,m.id,m.lease_id,m.next_check_at,now)
  ]);
 }
@@ -114,13 +117,14 @@ export async function tick(env:Env,fetcher:Fetcher=fetch,now=Date.now()){
  const outcomes=await Promise.allSettled(work.map(async m=>{
   // Re-read heartbeat timestamp before evaluating, avoiding stale claim snapshots.
   if(m.type==='heartbeat'){const fresh=await stmt(env.DB,'SELECT heartbeat_at FROM monitors WHERE id=? AND lease_id=?',m.id,m.lease_id).first<{heartbeat_at:number|null}>();if(!fresh)return;m.heartbeat_at=fresh.heartbeat_at}
-  const r=await execute(m,env,fetcher,Date.now());
+  const regions=regionConfig(m,env,safeURL);
+  const r=regions===null?result('unknown','regional_configuration_invalid'):regions.length?await regionalCheck(m,env,regions,fetcher,safeURL):await execute(m,env,fetcher,Date.now());
   await finish(env.DB,m,r,Date.now());
  }));
  if(outcomes.some(x=>x.status==='rejected'))throw Error('One or more check writes failed');
  return work.length;
 }
-export interface CheckRow {monitor_id:string;slot:number;checked_at:number;status:string;latency_ms:number|null;code:string}
+export interface CheckRow {monitor_id:string;slot:number;checked_at:number;status:string;latency_ms:number|null;code:string;regions:string}
 export async function history(db:Database,user:string,w:string,p:string,id:string){
  return all<CheckRow>(db,"SELECT c.* FROM check_results c JOIN monitors n ON n.id=c.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND n.id=? AND m.user_id=? ORDER BY c.slot DESC LIMIT 100",w,p,id,user);
 }

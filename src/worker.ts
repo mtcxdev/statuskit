@@ -1,3 +1,4 @@
+import {hourly} from './rollups.ts';
 import {activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
 import {type Env,run} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
@@ -86,13 +87,18 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     return redirect(pathFor('monitors',w,p));
    }
   }
-  if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects','/api/checks','/checks'].includes(path)){
+  if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly'].includes(path)){
    if(path==='/api/projects')return json({projects});
    const monitors=await listMonitors(env.DB,user.id,w,p);
    if(path==='/api/monitors')return json({monitors,monitoring:enabled(env)});
-   if(path==='/api/checks'||path==='/checks'){
+   if(path==='/api/checks'||path==='/checks'||path==='/api/hourly'){
     const id=url.searchParams.get('id'),m=monitors.find(x=>x.id===id);
     if(!m)return error('Monitor not found',404);
+    if(path==='/api/hourly'){
+     const days=Number(url.searchParams.get('days')??'7');
+     if(![1,7,30,90].includes(days))return json({error:'Invalid range'},400);
+     return json({items:await hourly(env.DB,user.id,w,p,m.id,days),days});
+    }
     const rows=await history(env.DB,user.id,w,p,m.id);
     return path==='/api/checks'?json({items:rows}):respond(historyPage(m,rows,pathFor('monitors',w,p)));
    }

@@ -1,0 +1,90 @@
+import {all,stmt,run,type Env,type Database} from './db.ts';
+import {random,equal,emailOf,digest} from './auth.ts';
+import {message} from './incidents.ts';
+import {slugOf} from './status.ts';
+export interface Update {title:string;body:string;phase:string;created_at:number}
+const admin="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin'))";
+const scope="project_id IN (SELECT id FROM projects WHERE id=? AND workspace_id=?) AND "+admin;
+export function domainMap(env:Env):Record<string,string>{
+ try{const v=JSON.parse(env.STATUS_DOMAINS??'{}');if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length>100)return {};
+ const result:Record<string,string>=Object.create(null);
+ for(const [host,slug] of Object.entries(v)){if(host.length>253||!host.includes('.')||!host.split('.').every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(x))||!/^[a-z]/.test(host.split('.').at(-1)!)||!slugOf(slug))return {};result[host]=slug as string}
+ return result}catch{return {}}
+}
+export function mailConfig(env:Env){
+ try{const origin=new URL(env.STATUS_ORIGIN??'');if(origin.protocol!=='https:'||origin.origin!==env.STATUS_ORIGIN||origin.username||origin.password||!emailOf(env.STATUS_MAIL_FROM)||typeof env.STATUS_MAIL_KEY!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(env.STATUS_MAIL_KEY)||typeof env.STATUS_TOKEN_SECRET!=='string'||env.STATUS_TOKEN_SECRET.length<32)return null;
+ return {origin:origin.origin,from:env.STATUS_MAIL_FROM!,key:env.STATUS_MAIL_KEY!,secret:env.STATUS_TOKEN_SECRET}}catch{return null}
+}
+export async function tokenFor(secret:string,id:string,purpose:'confirm'|'unsubscribe'){
+ const enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode('statuskit-v1:'+purpose+':'+id))),b=>b.toString(16).padStart(2,'0')).join('');
+ return id+'.'+sig;
+}
+export async function subscribe(env:Env,slug:string,value:unknown,now=Date.now()){
+ const email=emailOf(value);if(!email||!mailConfig(env))return;
+ // Global durable cap survives removal/unsubscribe. Unique page/email prevents repeated mail.
+ await stmt(env.DB,"INSERT INTO status_subscribers(id,page_id,email,created_at) SELECT ?,p.id,?,? FROM status_pages p WHERE p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND (SELECT COUNT(*) FROM status_subscribers WHERE page_id=p.id)<200 AND (SELECT COUNT(*) FROM status_mail_limits WHERE created_at>?)<20 ON CONFLICT(page_id,email) DO NOTHING RETURNING id",random(),email,now,slug,now-3600000).first();
+}
+export async function tokenAction(env:Env,slug:string,value:unknown,purpose:'confirm'|'unsubscribe',now=Date.now()){
+ const secret=env.STATUS_TOKEN_SECRET;
+ if(typeof secret!=='string'||secret.length<32||typeof value!=='string'||!/^[a-f0-9]{32}\.[a-f0-9]{64}$/.test(value))return false;
+ const id=value.slice(0,32);
+ if(!await equal(value,await tokenFor(secret,id,purpose)))return false;
+ if(purpose==='unsubscribe')return !!(await run(env.DB,"DELETE FROM status_subscribers WHERE id=? AND page_id IN (SELECT id FROM status_pages WHERE slug=?)",id,slug)).meta?.changes;
+ return !!await stmt(env.DB,"UPDATE status_subscribers SET confirmed_at=? WHERE id=? AND confirmed_at IS NULL AND created_at>? AND page_id IN (SELECT id FROM status_pages WHERE slug=? AND subscriptions=1 AND published_at IS NOT NULL) RETURNING id",now,id,now-86400000,slug).first();
+}
+export async function subscriptionPolicy(env:Env,u:string,w:string,p:string,id:string,on:boolean){
+ if(on&&!mailConfig(env))return false;
+ return !!await stmt(env.DB,"UPDATE status_pages SET subscriptions=? WHERE id=? AND "+scope+" RETURNING id",on?1:0,id,p,w,w,u).first();
+}
+export async function postUpdate(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>,now=Date.now()){
+ const title=message(b.title,100),body=message(b.body,1000),phase=b.phase;
+ if(!title||!body||typeof phase!=='string'||!['investigating','identified','monitoring','resolved'].includes(phase))return false;
+ const uid=random();
+ // Limit public mail fanout to one update per page per five minutes.
+ const r=await db.batch([
+ stmt(db,"INSERT INTO public_updates(id,page_id,title,body,phase,created_at) SELECT ?,id,?,?,?,? FROM status_pages WHERE id=? AND published_at IS NOT NULL AND "+scope+" AND (SELECT COUNT(*) FROM public_updates WHERE page_id=status_pages.id)<500 AND NOT EXISTS(SELECT 1 FROM public_updates WHERE page_id=status_pages.id AND created_at>?)",uid,title,body,phase,now,id,p,w,w,u,now-300000),
+ stmt(db,"INSERT INTO status_mail(id,subscriber_id,update_id,kind,due_at) SELECT lower(hex(randomblob(16))),s.id,x.id,'update',? FROM public_updates x JOIN status_pages p ON p.id=x.page_id JOIN status_subscribers s ON s.page_id=p.id WHERE x.id=? AND p.subscriptions=1 AND s.confirmed_at IS NOT NULL",now,uid)
+ ]);
+ return r.every(x=>x.success)&&!!r[0].meta?.changes;
+}
+export function updates(db:Database,slug:string){
+ return all<Update>(db,"SELECT x.title,x.body,x.phase,x.created_at FROM public_updates x JOIN status_pages p ON p.id=x.page_id WHERE p.slug=? AND p.published_at IS NOT NULL AND x.created_at>=p.published_at ORDER BY x.created_at DESC LIMIT 100",slug);
+}
+export function subscriberStats(db:Database,u:string,w:string,p:string){
+ return all<{page_id:string;confirmed:number;pending:number}>(db,"SELECT s.id AS page_id,COUNT(CASE WHEN b.confirmed_at IS NOT NULL THEN 1 END) AS confirmed,COUNT(CASE WHEN b.id IS NOT NULL AND b.confirmed_at IS NULL THEN 1 END) AS pending FROM status_pages s JOIN projects p ON p.id=s.project_id LEFT JOIN status_subscribers b ON b.page_id=s.id WHERE p.id=? AND p.workspace_id=? AND "+admin+" GROUP BY s.id",p,w,w,u);
+}
+interface Job {id:string;subscriber_id:string;kind:string;update_id:string|null;attempts:number;lease:string}
+export async function mailTick(env:Env,fetcher:typeof fetch=fetch,now=Date.now()){
+ await run(env.DB,"DELETE FROM status_subscribers WHERE id IN (SELECT id FROM status_subscribers WHERE confirmed_at IS NULL AND created_at<=? LIMIT 100)",now-86400000);
+ await run(env.DB,"DELETE FROM status_mail_limits WHERE id IN (SELECT id FROM status_mail_limits WHERE created_at<? LIMIT 100)",now-86400000);
+ await run(env.DB,"DELETE FROM status_mail WHERE id IN (SELECT id FROM status_mail WHERE state IN ('sent','failed') AND due_at<? LIMIT 100)",now-30*86400000);
+ const cfg=mailConfig(env);if(!cfg)return 0;
+ await run(env.DB,"UPDATE status_mail SET state='failed',lease=NULL,lease_until=NULL WHERE id IN (SELECT id FROM status_mail WHERE state='sending' AND lease_until<=? AND attempts>=5 LIMIT 100)",now);
+ const lease=random();
+ const jobs=await all<Job>(env.DB,"UPDATE status_mail SET state='sending',attempts=attempts+1,lease=?,lease_until=? WHERE id IN (SELECT id FROM status_mail WHERE attempts<5 AND due_at<=? AND (state='pending' OR (state='sending' AND lease_until<=?)) ORDER BY due_at,id LIMIT 4) RETURNING id,subscriber_id,kind,update_id,attempts,lease",lease,now+60000,now,now);
+ await Promise.all(jobs.map(async j=>{
+  const row=await stmt(env.DB,"SELECT s.email,s.confirmed_at,s.created_at,p.slug,p.title,x.title AS update_title,x.body,x.phase FROM status_mail q JOIN status_subscribers s ON s.id=q.subscriber_id JOIN status_pages p ON p.id=s.page_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=p.id WHERE q.id=? AND q.lease=? AND q.lease_until>? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND ((q.kind='confirm' AND s.confirmed_at IS NULL AND s.created_at>?) OR (q.kind='update' AND s.confirmed_at IS NOT NULL AND x.created_at>=p.published_at AND x.created_at>=s.confirmed_at))",j.id,j.lease,Date.now(),Date.now()-86400000).first<{email:string;slug:string;title:string;update_title:string;body:string;phase:string}>();
+  let state='failed';
+  if(row){
+   const home=cfg.origin+'/status/'+row.slug;
+   const unsubscribe=home+'/unsubscribe?token='+await tokenFor(cfg.secret,j.subscriber_id,'unsubscribe');
+   const confirm=home+'/confirm?token='+await tokenFor(cfg.secret,j.subscriber_id,'confirm');
+   const subject=j.kind==='confirm'?'Confirm status updates: '+row.title:'Status update: '+row.update_title;
+   const body=j.kind==='confirm'?'Confirm your subscription within 24 hours: '+confirm+'\nIf you did not request this, ignore this message.':row.phase+'\n\n'+row.body+'\n\n'+home;
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
+   try{const r=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:controller.signal,headers:{authorization:'Bearer '+cfg.key,'content-type':'application/json','Idempotency-Key':'statuskit-'+j.id},body:JSON.stringify({from:cfg.from,to:[row.email],subject:subject.replace(/[\r\n]/g,' '),text:body+'\n\nUnsubscribe: '+unsubscribe})});void r.body?.cancel().catch(()=>{});state=r.ok?'sent':(r.status===408||r.status===429||r.status>=500)&&j.attempts<5?'pending':'failed'}catch{state=j.attempts<5?'pending':'failed'}finally{clearTimeout(timer)}
+  }
+  const at=Date.now();
+  await run(env.DB,"UPDATE status_mail SET state=?,due_at=?,lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND lease_until>?",state,state==='pending'?at+60000*2**(j.attempts-1):at,j.id,j.lease,at);
+ }));
+ return jobs.length;
+}
+const icsText=(s:string)=>s.replace(/\\/g,'\\\\').replace(/\r\n|\r|\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
+const stamp=(n:number)=>new Date(n).toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
+function fold(line:string){const enc=new TextEncoder();let out='',n=0;for(const c of line){const len=enc.encode(c).length;if(n+len>75){out+='\r\n ';n=1}out+=c;n+=len}return out}
+export async function calendar(slug:string,windows:{component:string;starts_at:number;ends_at:number}[]){
+ const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//StatusKit//Maintenance//EN','CALSCALE:GREGORIAN'];
+ for(const w of windows){const uid=await digest(JSON.stringify([slug,w.component,w.starts_at,w.ends_at]));lines.push('BEGIN:VEVENT','UID:'+uid+'@statuskit','DTSTAMP:'+stamp(w.starts_at),'DTSTART:'+stamp(w.starts_at),'DTEND:'+stamp(w.ends_at),'SUMMARY:'+icsText(w.component+' maintenance'),'END:VEVENT')}
+ return lines.map(fold).join('\r\n')+'\r\nEND:VCALENDAR\r\n';
+}

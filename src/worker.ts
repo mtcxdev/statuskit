@@ -1,3 +1,5 @@
+import {domainMap,mailConfig,subscribe,tokenAction,subscriptionPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
+import {subscriptionForm,subscriptionResult} from './status-ui.ts';
 import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
 import {builder,renderStatus,feed,badge,publicCss} from './status-ui.ts';
 import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanInvites} from './team.ts';
@@ -35,22 +37,46 @@ async function input(req:Request):Promise<Record<string,unknown>>{
 }
 const pathFor=(page:string,w:string,p:string)=>'/'+page+'?w='+w+'&p='+p;
 export async function handle(req:Request,env:Env):Promise<Response>{
- const url=new URL(req.url),path=url.pathname,method=req.method;
+ const url=new URL(req.url),method=req.method;
+ let path=url.pathname;
+ const mapped=domainMap(env)[url.hostname];
+ if(mapped){
+  const root='/status/'+mapped;
+  if(path==='/')path=root;
+  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe)$/.test(path))path=root+path;
+  if(path!=='/assets/status.css'&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
+ }
  if(method==='GET'&&path==='/assets/app.css')return respond(css,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
  if(method==='GET'&&path==='/assets/status.css')return respond(publicCss,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
-  if(method==='GET'&&path.startsWith('/status/')){
-   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg))?$/.exec(path);
+  if(path.startsWith('/status/')){
+   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe))?$/.exec(path);
    if(!match)return error('Status page not found',404);
-   const data=await publicPage(env,match[1]);
+   const slug=match[1],action=match[2];
+   // GET token links never mutate state; scanners cannot auto-confirm/unsubscribe.
+   if(action==='confirm'||action==='unsubscribe'){
+    if(method==='GET')return respond(subscriptionForm(slug,action,url.searchParams.get('token')??''));
+    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
+    const b=await input(req),ok=await tokenAction(env,slug,b.token,action);
+    return respond(subscriptionResult(ok,action),ok?200:400);
+   }
+   const data=await publicPage(env,slug);
    if(!data)return error('Status page not found',404);
-   if(match[2]==='status.json')return json(data);
-   if(match[2]==='rss.xml'||match[2]==='atom.xml')return respond(feed(data,url.origin,match[2]==='atom.xml'),200,match[2]==='atom.xml'?'application/atom+xml; charset=utf-8':'application/rss+xml; charset=utf-8');
-   if(match[2]==='badge.svg')return respond(badge(data),200,'image/svg+xml; charset=utf-8');
-   return respond(renderStatus(data));
+   if(action==='subscribe'){
+    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
+    if(data.subscriptions&&mailConfig(env))await subscribe(env,slug,(await input(req)).email);
+    return respond(subscriptionResult(true,'subscribe'));
+   }
+   if(method!=='GET')return error('Not found',404);
+   const news=await updates(env.DB,slug);
+   if(action==='status.json')return json({...data,updates:news});
+   if(action==='maintenance.ics')return respond(await calendar(slug,data.maintenance),200,'text/calendar; charset=utf-8');
+   if(action==='rss.xml'||action==='atom.xml')return respond(feed(data,mailConfig(env)?.origin??url.origin,action==='atom.xml',news),200,action==='atom.xml'?'application/atom+xml; charset=utf-8':'application/rss+xml; charset=utf-8');
+   if(action==='badge.svg')return respond(badge(data),200,'image/svg+xml; charset=utf-8');
+   return respond(renderStatus(data,news,!!mailConfig(env)));
   }
   if(method==='POST'&&path==='/api/heartbeat')return await heartbeat(req,env);
   if(method==='POST'&&!sameOrigin(req))return error('Origin not allowed',403);
@@ -147,7 +173,9 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     let ok=false;
     if(action==='create')ok=await createPage(env.DB,user.id,w,p,b);
     else if(idValid(id)){
-     if(action==='edit')ok=await editPage(env.DB,user.id,w,p,id,b);
+     if(action==='subscriptions'&&(b.enabled==='0'||b.enabled==='1'||b.enabled===0||b.enabled===1))ok=await subscriptionPolicy(env,user.id,w,p,id,String(b.enabled)==='1');
+     else if(action==='update')ok=await postUpdate(env.DB,user.id,w,p,id,b);
+     else if(action==='edit')ok=await editPage(env.DB,user.id,w,p,id,b);
      else if(action==='publish'||action==='unpublish')ok=await publishPage(env.DB,user.id,w,p,id,action==='publish');
      else if(action==='component-add')ok=await addComponent(env.DB,user.id,w,p,b);
      else if(action==='component-edit')ok=await editComponent(env.DB,user.id,w,p,id,b);
@@ -202,10 +230,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);
  }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};
+export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

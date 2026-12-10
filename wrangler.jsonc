@@ -25,6 +25,9 @@
     "MCP_PROTOCOL": "2025-11-25",
     "REGION_PROBES": "{}",
     "REGION_RULES": "[]",
-    "ALERTS_ENABLED": "false"
+    "ALERTS_ENABLED": "false",
+    "STATUS_DOMAINS": "{}",
+    "STATUS_ORIGIN": "",
+    "STATUS_MAIL_FROM": ""
   }
 }

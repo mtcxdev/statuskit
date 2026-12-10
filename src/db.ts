@@ -6,7 +6,7 @@ export interface Statement {
  run():Promise<Result>;
 }
 export interface Database { prepare(sql:string):Statement; batch(statements:Statement[]):Promise<Result[]> }
-export interface Env { DB:Database; AUTH_PEPPER?:string; SIGNUP_CODE?:string; MONITORING_ENABLED?:string; HTTP_TARGETS?:string; RDAP_TARGETS?:string; PROBE_URL?:string; PROBE_TARGETS?:string; PROBE_TOKEN?:string; REGION_PROBES?:string; REGION_RULES?:string; MCP_PROTOCOL?:string; ALERTS_ENABLED?:string; ALERT_DESTINATIONS?:string }
+export interface Env { DB:Database; AUTH_PEPPER?:string; SIGNUP_CODE?:string; MONITORING_ENABLED?:string; HTTP_TARGETS?:string; RDAP_TARGETS?:string; PROBE_URL?:string; PROBE_TARGETS?:string; PROBE_TOKEN?:string; REGION_PROBES?:string; REGION_RULES?:string; MCP_PROTOCOL?:string; ALERTS_ENABLED?:string; ALERT_DESTINATIONS?:string; STATUS_DOMAINS?:string; STATUS_ORIGIN?:string; STATUS_MAIL_FROM?:string; STATUS_MAIL_KEY?:string; STATUS_TOKEN_SECRET?:string }
 export const stmt=(db:Database,sql:string,...args:(string|number|null)[])=>db.prepare(sql).bind(...args);
 export async function all<T>(db:Database,sql:string,...args:(string|number|null)[]):Promise<T[]>{
  const r=await stmt(db,sql,...args).all<T>();if(!r.success)throw Error('Database operation failed');return r.results;

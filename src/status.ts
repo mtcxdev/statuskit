@@ -2,7 +2,7 @@ import {all,stmt,run,type Database,type Env} from './db.ts';
 import {random} from './auth.ts';
 import {nameOf,idValid} from './workspaces.ts';
 import {integer,message} from './incidents.ts';
-export interface StatusPage {id:string;slug:string;title:string;description:string;theme:string;layout:string;accent:string;published_at:number|null;auto_incidents:number}
+export interface StatusPage {id:string;slug:string;title:string;description:string;theme:string;layout:string;accent:string;published_at:number|null;auto_incidents:number;subscriptions:number}
 export interface Component {id:string;page_id:string;monitor_id:string;name:string;group_name:string;position:number}
 const manage="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin'))";
 const scope="project_id IN (SELECT id FROM projects WHERE id=? AND workspace_id=?) AND "+manage;
@@ -14,7 +14,7 @@ function config(b:Record<string,unknown>){
  return {slug,title,description,theme:String(theme),layout:String(layout),accent:String(accent),automatic};
 }
 export function pages(db:Database,u:string,w:string,p:string){
- return all<StatusPage>(db,"SELECT s.id,s.slug,s.title,s.description,s.theme,s.layout,s.accent,s.published_at,s.auto_incidents FROM status_pages s JOIN projects p ON p.id=s.project_id JOIN memberships m ON m.workspace_id=p.workspace_id WHERE p.id=? AND p.workspace_id=? AND m.user_id=? ORDER BY s.created_at,s.id LIMIT 10",p,w,u);
+ return all<StatusPage>(db,"SELECT s.id,s.slug,s.title,s.description,s.theme,s.layout,s.accent,s.published_at,s.auto_incidents,s.subscriptions FROM status_pages s JOIN projects p ON p.id=s.project_id JOIN memberships m ON m.workspace_id=p.workspace_id WHERE p.id=? AND p.workspace_id=? AND m.user_id=? ORDER BY s.created_at,s.id LIMIT 10",p,w,u);
 }
 export function components(db:Database,u:string,w:string,p:string){
  return all<Component>(db,"SELECT c.id,c.page_id,c.monitor_id,c.name,c.group_name,c.position FROM status_components c JOIN status_pages s ON s.id=c.page_id JOIN projects p ON p.id=s.project_id JOIN memberships m ON m.workspace_id=p.workspace_id WHERE p.id=? AND p.workspace_id=? AND m.user_id=? ORDER BY c.position,c.id LIMIT 500",p,w,u);
@@ -48,7 +48,7 @@ type PublicState='operational'|'outage'|'degraded'|'maintenance'|'unknown';
 interface PublicComponent {name:string;group:string;status:PublicState;success:number|null;history:{day:string;up:number;down:number;unknown:number}[]}
 interface PublicIncident {component:string;opened_at:number;resolved_at:number|null}
 interface PublicWindow {component:string;starts_at:number;ends_at:number}
-export interface PublicPage {title:string;description:string;theme:string;layout:string;accent:string;slug:string;status:PublicState;components:PublicComponent[];incidents:PublicIncident[];maintenance:PublicWindow[]}
+export interface PublicPage {title:string;description:string;theme:string;layout:string;accent:string;slug:string;subscriptions:boolean;status:PublicState;components:PublicComponent[];incidents:PublicIncident[];maintenance:PublicWindow[]}
 export function publicState(state:string,last:number|null,interval:number,maintenance:boolean,enabled:boolean,now:number):PublicState{
  if(maintenance)return 'maintenance';
  if(!enabled||last===null||last>now||now-last>Math.max(180000,2*interval*1000+60000)||['paused','draft','unknown'].includes(state))return 'unknown';
@@ -61,7 +61,7 @@ interface StateRow {id:string;name:string;group_name:string;state:string;interva
 interface DayRow {id:string;day:number;up:number;down:number;unknown:number}
 export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<PublicPage|null>{
  if(!slugOf(slug))return null;
- const page=await stmt(env.DB,"SELECT id,slug,title,description,theme,layout,accent,published_at,auto_incidents FROM status_pages WHERE slug=? AND published_at IS NOT NULL",slug).first<StatusPage>();
+ const page=await stmt(env.DB,"SELECT id,slug,title,description,theme,layout,accent,published_at,auto_incidents,subscriptions FROM status_pages WHERE slug=? AND published_at IS NOT NULL",slug).first<StatusPage>();
  if(!page||page.published_at===null)return null;
  // Each query independently enforces published state and project relationship.
  // Public output is explicitly projected, never serialized from private records.
@@ -80,5 +80,5 @@ export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<Pub
   const up=history.reduce((s,d)=>s+d.up,0),down=history.reduce((s,d)=>s+d.down,0);
   return {name:c.name,group:c.group_name,status:publicState(c.state,c.last,c.interval_seconds,!!c.maintenance,env.MONITORING_ENABLED==='true',now),success:up+down?100*up/(up+down):null,history};
  });
- return {title:page.title,description:page.description,slug:page.slug,theme:page.theme,layout:page.layout,accent:page.accent,status:aggregate(components.map(c=>c.status)),components,incidents,maintenance};
+ return {title:page.title,description:page.description,slug:page.slug,subscriptions:page.subscriptions===1,theme:page.theme,layout:page.layout,accent:page.accent,status:aggregate(components.map(c=>c.status)),components,incidents,maintenance};
 }

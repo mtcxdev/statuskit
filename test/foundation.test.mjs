@@ -1,3 +1,4 @@
+import {mailTick,tokenFor,calendar,domainMap,subscriberStats} from '../src/status-communications.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -10,7 +11,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -208,3 +209,62 @@ test('public component edits and removal are scoped, empty published page remain
  assert.equal((await post(env,'/status-pages/component-remove',{...s,id:cid},c)).status,303);
  data=await (await get(env,'/status/component-test/status.json')).json();assert.equal(data.status,'unknown');assert.equal(data.components.length,0);
 });
+
+const mailSettings={STATUS_ORIGIN:'https://statuskit.test',STATUS_MAIL_FROM:'ops@example.com',STATUS_MAIL_KEY:'test-key-not-real-12345',STATUS_TOKEN_SECRET:'test-token-secret-not-for-production-123456'};
+async function livePage(env,db,c,s,slug='news-test'){
+ await post(env,'/monitors',draft(s),c);const m=db.prepare('SELECT id FROM monitors ORDER BY created_at DESC LIMIT 1').get().id;
+ assert.equal((await post(env,'/status-pages/create',{...s,slug,title:'Public service'},c)).status,303);
+ const id=db.prepare('SELECT id FROM status_pages WHERE slug=?').get(slug).id;
+ assert.equal((await post(env,'/status-pages/component-add',{...s,id,monitor_id:m,name:'Public API'},c)).status,303);
+ assert.equal((await post(env,'/status-pages/publish',{...s,id},c)).status,303);return {id,m,slug,path:'/status/'+slug};
+}
+test('custom domain confines routes to mapped page and public assets',async()=>{
+ const {env,db}=fixture({STATUS_DOMAINS:JSON.stringify({'status.example.com':'news-test'})}),c=await register(env),s=await workspace(env,c),p=await livePage(env,db,c,s);
+ const host=path=>handle(new Request('https://status.example.com'+path,{headers:{cookie:c}}),env);
+ assert.equal((await host('/')).status,200);assert.equal((await host('/status.json')).status,200);assert.equal((await host('/assets/status.css')).status,200);
+ for(const path of ['/overview','/login','/api/workspaces','/status/other','/assets/app.js'])assert.equal((await host(path)).status,404);
+ assert.equal((await post(env,'/status-pages/unpublish',{...s,id:p.id},c)).status,303);assert.equal((await host('/')).status,404);
+});
+test('manual updates publish without overriding measured health, feed and calendar are public-safe',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c),p=await livePage(env,db,c,s);
+ const b={...s,id:p.id,title:'Service & update',body:'<script>public message</script>',phase:'investigating'};
+ assert.equal((await post(env,'/status-pages/update',b,c)).status,303);assert.equal((await post(env,'/status-pages/update',b,c)).status,409);
+ const json=await (await get(env,p.path+'/status.json')).json();assert.equal(json.status,'unknown');assert.equal(json.updates.length,1);assert.equal(json.updates[0].body,b.body);
+ const html=await (await get(env,p.path)).text();assert.match(html,/&lt;script&gt;public message/);assert.ok(!html.includes('<script>public message'));
+ assert.match(await (await get(env,p.path+'/rss.xml')).text(),/Service &amp; update/);
+ const now=Date.now();db.prepare("INSERT INTO maintenance_windows VALUES (?,?,?,?,?,?)").run('mw',p.m,now+10000,now+20000,'private cause',now);
+ const ics=await (await get(env,p.path+'/maintenance.ics')).text();assert.match(ics,/BEGIN:VCALENDAR\r\n/);assert.match(ics,/SUMMARY:Public API maintenance/);assert.ok(!ics.includes('private cause'));
+});
+test('subscription confirmation, duplicate suppression, announcement delivery and unsubscribe',async()=>{
+ const {env,db}=fixture(mailSettings),c=await register(env),s=await workspace(env,c),p=await livePage(env,db,c,s);
+ assert.equal((await post(env,'/status-pages/subscriptions',{...s,id:p.id,enabled:1},c)).status,303);
+ const submit=()=>post(env,p.path+'/subscribe',{email:'reader@example.com'});
+ assert.equal((await submit()).status,200);assert.equal((await submit()).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,1);
+ const jobs=[];const fetcher=async(u,i)=>{assert.equal(u,'https://api.resend.com/emails');assert.equal(i.redirect,'manual');jobs.push(JSON.parse(i.body));return Response.json({id:'test'})};
+ await mailTick(env,fetcher);assert.equal(jobs.length,1);assert.deepEqual(jobs[0].to,['reader@example.com']);
+ const token=jobs[0].text.match(/confirm\?token=([a-f0-9.]+)/)[1],unsub=jobs[0].text.match(/unsubscribe\?token=([a-f0-9.]+)/)[1];
+ assert.equal((await get(env,p.path+'/confirm?token='+token)).status,200);assert.equal(db.prepare('SELECT confirmed_at FROM status_subscribers').get().confirmed_at,null);
+ assert.equal((await post(env,p.path+'/confirm',{token:unsub})).status,400);
+ assert.equal((await post(env,p.path+'/confirm',{token})).status,200);assert.ok(db.prepare('SELECT confirmed_at FROM status_subscribers').get().confirmed_at);
+ assert.equal((await post(env,p.path+'/confirm',{token})).status,400);
+ assert.equal((await post(env,'/status-pages/update',{...s,id:p.id,title:'Recovery',body:'Service restored',phase:'resolved'},c)).status,303);
+ await mailTick(env,fetcher);assert.equal(jobs.length,2);assert.match(jobs[1].text,/Service restored/);
+ assert.ok(!JSON.stringify(await (await get(env,p.path+'/status.json')).json()).includes('reader@example.com'));
+ await post(env,'/status-pages/unpublish',{...s,id:p.id},c);
+ assert.equal((await get(env,p.path+'/unsubscribe?token='+unsub)).status,200);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,1);
+ assert.equal((await post(env,p.path+'/unsubscribe',{token:unsub})).status,200);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_mail').get().n,0);
+});
+test('subscription caps, expiry and disabled configuration',async()=>{
+ const {env,db}=fixture(mailSettings),c=await register(env),s=await workspace(env,c),p=await livePage(env,db,c,s);
+ assert.equal((await post({...env,STATUS_MAIL_KEY:''},'/status-pages/subscriptions',{...s,id:p.id,enabled:1},c)).status,409);
+ await post(env,'/status-pages/subscriptions',{...s,id:p.id,enabled:1},c);
+ const before=await subscriberStats(env.DB,db.prepare('SELECT id FROM users').get().id,s.w,s.p);assert.equal(before[0].pending,0);
+ for(let i=0;i<23;i++)await post(env,p.path+'/subscribe',{email:'reader'+i+'@example.com'});
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,20);
+ const row=db.prepare('SELECT id FROM status_subscribers LIMIT 1').get();db.prepare('UPDATE status_subscribers SET created_at=0 WHERE id=?').run(row.id);
+ const token=await tokenFor(env.STATUS_TOKEN_SECRET,row.id,'confirm');assert.equal((await post(env,p.path+'/confirm',{token})).status,400);
+ await mailTick({...env,STATUS_MAIL_KEY:''},()=>{throw Error('no mail')});assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,19);
+});
+test('calendar escaping and UTF8 folding',async()=>{const content=await calendar('slug',[{component:'API,;\n'+ 'é'.repeat(80),starts_at:Date.UTC(2026,11,10),ends_at:Date.UTC(2026,11,11)}]);assert.match(content,/API\\,\\;\\n/);for(const line of content.split('\r\n'))assert.ok(Buffer.byteLength(line)<=75);assert.match(content,/DTSTART:20261210T000000Z/)});
+test('domain configuration is strict',()=>{assert.deepEqual(Object.entries(domainMap({STATUS_DOMAINS:'{"status.example.com":"news-test"}'})),[['status.example.com','news-test']]);for(const x of ['{"localhost":"news-test"}','{"https://example.com":"news-test"}','{"example.com":"../bad"}'])assert.equal(Object.keys(domainMap({STATUS_DOMAINS:x})).length,0)});

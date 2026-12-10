@@ -20,3 +20,5 @@
 - Checkpoint 4B: one-time workspace invitations, member role management, password rotation, session revocation and UTC date/time inputs.
 
 - Checkpoint 5A: opt-in public status pages, component aliases and grouping, branding, history, generic incidents, JSON/RSS/Atom and SVG badges.
+
+- Checkpoint 5B: operator-mapped public-only domains, manual announcements, maintenance calendar and confirmed subscriber mail queue.

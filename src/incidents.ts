@@ -18,7 +18,7 @@ export async function maintenance(db:Database,u:string,w:string,p:string,id:stri
  const r=await stmt(db,"INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at) SELECT ?,id,?,?,?,? FROM monitors WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (SELECT COUNT(*) FROM maintenance_windows WHERE monitor_id=? AND ends_at>?)<20 RETURNING id",random(),start,end,reason,now,id,w,p,w,u,id,now).first();
  return !!r;
 }
-export interface Incident {id:string;monitor_id:string;monitor_name:string;opened_at:number;resolved_at:number|null;acknowledged_at:number|null;reason:string;postmortem:string}
+export interface Incident {id:string;monitor_id:string;monitor_name:string;opened_at:number;resolved_at:number|null;acknowledged_at:number|null;reason:string;postmortem:string;assigned_to:string|null}
 export function incidents(db:Database,u:string,w:string,p:string){return all<Incident>(db,"SELECT i.*,n.name AS monitor_name FROM incidents i JOIN monitors n ON n.id=i.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY i.resolved_at IS NOT NULL,i.opened_at DESC LIMIT 100",w,p,u)}
 export async function incidentAction(db:Database,u:string,w:string,p:string,id:string,action:string,b:Record<string,unknown>,now=Date.now()){
  const scope="monitor_id IN (SELECT id FROM monitors WHERE workspace_id=? AND project_id=?) AND "+edit;
@@ -33,7 +33,7 @@ export async function incidentAction(db:Database,u:string,w:string,p:string,id:s
  }
  return false;
 }
-export function timeline(db:Database,u:string,w:string,p:string,id:string){return all(db,"SELECT e.kind,e.created_at,e.message FROM incident_events e JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND i.id=? ORDER BY e.created_at,e.id LIMIT 200",w,p,u,id)}
+export function timeline(db:Database,u:string,w:string,p:string,id:string){return all(db,"SELECT CASE WHEN e.event_category='' THEN e.kind ELSE e.event_category END AS kind,e.created_at,e.message FROM incident_events e JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND i.id=? ORDER BY e.created_at,e.id LIMIT 200",w,p,u,id)}
 export function policies(db:Database,u:string,w:string,p:string){return all(db,"SELECT n.id,n.name,n.failure_threshold,n.recovery_threshold,n.depends_on FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u)}
 export function windows(db:Database,u:string,w:string,p:string){return all(db,"SELECT a.id,a.monitor_id,a.starts_at,a.ends_at,a.reason,n.name AS monitor_name FROM maintenance_windows a JOIN monitors n ON n.id=a.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND a.ends_at>? ORDER BY a.starts_at LIMIT 100",w,p,u,Date.now())}
 export async function cancelMaintenance(db:Database,u:string,w:string,p:string,id:string){

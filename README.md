@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 3A: incidents and initial alerting**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 3B: incident workflows and expanded alerting**, with monitoring disabled by default.
 
 ## Implemented
 
@@ -101,3 +101,22 @@ Hourly rollups preserve up/down/unknown counts and successful network latency su
 Apply migration 0004 after the earlier migrations. By default two consecutive failed observations open an incident; two consecutive successes resolve it. Unknown observations break both streaks. Maintenance windows suppress new incidents and reset failure streaks when a check is observed during the window; observations and recovery remain recorded. A single-level dependency suppresses new incidents unless the parent monitor is up (no chains or cycles). Existing incidents remain open until recovery. Pause/reactivation and policy changes reset streaks. Existing historical observations are not replayed to create incidents. Acknowledge open incidents, append notes, and save postmortems after recovery. Windows currently use UTC Unix milliseconds in the initial console.
 
 Initial alerting supports webhook JSON, Slack incoming webhooks and Discord webhooks. Set ALERT_DESTINATIONS as a Worker secret containing an object keyed by destination alias, e.g. {"ops":{"kind":"webhook","url":"https://example.com/hooks/statuskit","project_id":"<32 hex project id>"}}. Each destination must be explicitly scoped to a project ID; only that project's administrators can create channels using it. Keep the URL secret, use trusted endpoints, and set ALERTS_ENABLED=true in Wrangler vars then deploy. Add channels from Alerting. Channel configuration is installation-operator managed; no arbitrary user-controlled URLs. Alerts include only incident event metadata and monitor name; no target or raw response. Delivery is at-least-once, with a stable Idempotency-Key header (receiver must deduplicate), four claims per cron tick, lease fencing, five attempts and exponential retry for network failures, 408/429/5xx. Other non-2xx responses are terminal. Provider-specific Retry-After is not honored yet. Disable alerts to stop new delivery; pending jobs remain queued; disabling a channel cancels jobs when claimed. Existing in-flight deliveries may finish. Alerting is independent of monitor execution. No live notifications were sent during tests. Escalation, assignment, reminders, additional channels, delivery pruning and polished incident UI remain pending.
+
+## Checkpoint 3B: routing, escalation and integrations
+
+Apply migration 0005 after 0004. Assign open incidents to an existing owner/admin/member of the same workspace. Assignment history is retained; assignment itself does not send an alert. Workspace invitation management is still pending.
+
+Administrators can set each monitor to all normal channels, selected normal channels, or none. Selected channel IDs must belong to the same project. Escalation-only channels receive one escalation per unacknowledged incident when the configured threshold is reached, then recovery if that channel had an opening/escalation delivery. Reminder intervals and escalation delays are 5–1440 minutes, or 0 to disable. At most 10 reminders per incident. Automation requires a currently down monitor, no active maintenance or failed dependency, and an open, unacknowledged incident. Acknowledgement or resolution cancels queued reminder/escalation jobs when they are claimed. No per-person on-call schedule or multi-tier escalation yet. Quiet hours are per channel, expressed in UTC minutes since midnight (0–1439), with overnight wrap supported. Both fields empty disables quiet hours. Delivery defers to the end of quiet hours without spending a retry; this includes recovery messages. Jobs for the same incident and channel are ordered so recovery cannot overtake a queued opening. In-flight requests may finish after policy changes. Terminal delivery records are pruned after 90 days in bounded batches, except records of still-open incidents. Historical incident events remain.
+
+Additional destination kinds in ALERT_DESTINATIONS (each entry also requires project_id):
+
+| Kind | Fields |
+| --- | --- |
+| telegram | token, chat_id (numeric string) |
+| teams | url (approved Microsoft workflow host, signed query permitted) |
+| ntfy | url (HTTPS server origin with trailing slash), topic, optional token |
+| pagerduty | routing_key |
+| lark | url (unsigned Lark/Feishu custom bot webhook) |
+| email | from, to, api_key (Resend; verified sender and authorized account required) |
+
+Keep all provider credentials in the Worker secret. Resend is an optional external email provider, not required infrastructure. Provider HTTP acceptance does not guarantee downstream delivery; Telegram/Lark successful HTTP responses also require an application-level success acknowledgement. Provider rejection is terminal. Signed Lark, APNs, browser push, native Cloudflare email and provider-specific retry headers remain pending. No live messages are sent by tests. Configuration UI is intentionally initial, with UTC-minute fields and comma-separated IDs pending dashboard refinement.

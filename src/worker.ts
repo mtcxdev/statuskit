@@ -1,3 +1,4 @@
+import {assign,members,route,routes,channelPolicy} from './routing.ts';
 import {incidents,incidentAction,timeline,policy,policies,maintenance,windows,cancelMaintenance} from './incidents.ts';
 import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,destinations} from './alerts.ts';
 import {hourly} from './rollups.ts';
@@ -72,11 +73,14 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(path==='/policies/save'&&idValid(id))ok=await policy(env.DB,user.id,w,p,id,b);
     else if(path==='/maintenance/create'&&idValid(id))ok=await maintenance(env.DB,user.id,w,p,id,b);
     else if(path==='/maintenance/cancel'&&idValid(id))ok=await cancelMaintenance(env.DB,user.id,w,p,id);
+    else if(path==='/incidents/assign'&&idValid(id))ok=await assign(env.DB,user.id,w,p,id,b.assigned_to);
     else if(path.startsWith('/incidents/')&&idValid(id)&&action)ok=await incidentAction(env.DB,user.id,w,p,id,action,b);
     else if(path.startsWith('/alerting/')){
      if(!canManage(project.role))return error('Forbidden',403);
      back='alerting';
-     if(action==='create')ok=await addChannel(env,user.id,w,p,b);
+     if(action==='routing'&&idValid(id))ok=await route(env.DB,user.id,w,p,id,b);
+     else if(action==='policy'&&idValid(id))ok=await channelPolicy(env.DB,user.id,w,p,id,b);
+     else if(action==='create')ok=await addChannel(env,user.id,w,p,b);
      else if(action==='disable'&&idValid(id))ok=await disableChannel(env.DB,user.id,w,p,id);
      else if(action==='enable'&&idValid(id))ok=await enableChannel(env.DB,user.id,w,p,id);
     }
@@ -110,7 +114,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    const rows=await incidents(env.DB,user.id,w,p);
    if(path==='/api/incidents')return json({items:rows});
    if(path==='/api/incident-events'){const id=url.searchParams.get('id');if(!idValid(id)||!rows.some(x=>x.id===id))return error('Incident not found',404);return json({items:await timeline(env.DB,user.id,w,p,id)});}
-   const data=path==='/incidents'?{incidents:rows,policies:await policies(env.DB,user.id,w,p),windows:await windows(env.DB,user.id,w,p)}:{channels:await channels(env.DB,user.id,w,p),deliveries:await deliveries(env.DB,user.id,w,p),destinations:canManage(project.role)?destinations(env,p):[]};
+   const data=path==='/incidents'?{incidents:rows,policies:await policies(env.DB,user.id,w,p),windows:await windows(env.DB,user.id,w,p),members:await members(env.DB,user.id,w)}:{channels:await channels(env.DB,user.id,w,p),routes:await routes(env.DB,user.id,w,p),deliveries:await deliveries(env.DB,user.id,w,p),destinations:canManage(project.role)?destinations(env,p):[]};
    if(path==='/api/alerting')return json(data);
    const monitors=await listMonitors(env.DB,user.id,w,p);
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env),data));

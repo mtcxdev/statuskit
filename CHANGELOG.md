@@ -12,3 +12,5 @@
 - Checkpoint 2C: PostgreSQL/MySQL reachability, MCP discovery/initialize, hourly rollups and configured regional quorum.
 
 - Checkpoint 3A: transactional incident lifecycle, maintenance and dependency policies, project-scoped webhook/Slack/Discord deliveries with leased retries.
+
+- Checkpoint 3B: assignment, monitor routing, escalation/reminders, UTC quiet hours, bounded delivery retention and six additional notification adapters.

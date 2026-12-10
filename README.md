@@ -1,16 +1,16 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 2A: bounded monitoring engine**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 2B: extended monitoring engine**, with monitoring disabled by default.
 
 ## Implemented
 
 - Email/password sign-up (operator registration code required), login, hashed revocable eight-hour sessions and rate limits.
 - Multiple workspaces and projects; default project on creation; membership role model and server-side ownership checks.
 - Overview, monitor drafts and settings with responsive server-rendered TypeScript UI and light/dark theme.
-- Draft schema for HTTP, TCP, DNS, WebSocket, heartbeat, PostgreSQL, MySQL, Redis, domain, EVM, Solana, MCP and SSL. Drafts do not make network requests; only HTTP, DNS and heartbeat can be activated.
+- Draft schema for HTTP, TCP, DNS, WebSocket, heartbeat, PostgreSQL, MySQL, Redis, domain, EVM, Solana, MCP and SSL. Drafts do not make network requests; HTTP, DNS, heartbeat, EVM, Solana, domain, TCP, Redis, WebSocket and SSL can be activated when configured.
 - D1 migration, local SQLite integration tests and CI.
 
-The initial UI is intentionally server-rendered, with no React or Hono dependency yet. Scheduled HTTP, DNS A-record and heartbeat checks are implemented; incidents, alert delivery and public status pages are not yet implemented. The console reports observed check success, not time-based uptime. Do not deploy as an unrestricted public signup service; email verification, password recovery, OAuth, TOTP, membership invitations and independent security review are pending. Workspace-level membership is enforced; project-specific membership grants are not yet implemented.
+The initial UI is intentionally server-rendered, with no React or Hono dependency yet. Scheduled HTTP, DNS A-record, heartbeat, EVM/Solana RPC, RDAP domain expiration, and optional TCP/Redis/WebSocket/TLS probe checks are implemented; incidents, alert delivery and public status pages are not yet implemented. The console reports observed check success, not time-based uptime. Do not deploy as an unrestricted public signup service; email verification, password recovery, OAuth, TOTP, membership invitations and independent security review are pending. Workspace-level membership is enforced; project-specific membership grants are not yet implemented.
 
 ## Local setup
 
@@ -70,3 +70,18 @@ Create a draft and activate it. HTTP expects 2xx and optionally a case-sensitive
 The one-minute cron claims up to four due monitors using an atomic D1 UPDATE and two-minute leases. Results and next-check scheduling are committed atomically with a lease fence. A crashed invocation can repeat an outbound check after lease expiry; stored results are deduplicated by monitor/slot. No missed slots are backfilled or treated as successful. This small-installation scheduler handles at most four checks per minute per normal tick; oversubscription causes delay. Retains 500 observations per monitor, exposes the latest 100 in history. The overview calculates observed success over retained determinate checks in the last 24h and mean successful latency; this is not an uptime SLA or complete daily history. Rollups and higher-throughput scheduling remain planned. Disable MONITORING_ENABLED to halt new checks and heartbeats; previously in-flight checks may finish.
 
 Actual Workers/D1 runtime and network behavior require smoke testing before production. No deployment has been initiated.
+
+## Extended adapters (checkpoint 2B)
+
+EVM and Solana use the same exact operator-approved HTTPS allowlist (HTTP_TARGETS), with fixed read-only JSON-RPC methods eth_blockNumber and getHealth respectively. They validate JSON-RPC version, request ID, and result type; this is endpoint responsiveness, not chain finality or sync verification. No arbitrary RPC methods or authentication headers yet.
+
+RDAP domain checks require RDAP_TARGETS, a JSON string containing entries such as [{"domain":"example.com","url":"https://rdap.verisign.com/com/v1/domain/example.com"}]. Configure the correct registry/authoritative RDAP URL for your domain. Only exact configured URLs are fetched, without redirects. Expiration events within 30 days are reported with a warning result code (still up); expired domains are down; missing/ambiguous metadata is unknown. Registrar and registry expiration may differ. See RFC 9083. Automatic RDAP discovery is not implemented.
+
+### Optional external probe
+
+TCP connectivity, unauthenticated Redis PING, WebSocket HTTP/1.1 upgrade and TLS certificate validation require the included Node 24 probe. The Worker and probe each require a matching operator-maintained allowlist. No arbitrary public targets, ports, commands or protocol payloads are accepted from users. Private targets are allowed only by explicit probe configuration; isolate the probe network and apply an egress firewall. The probe relies on trusted operator DNS/configuration, not DNS pinning or a general SSRF defense.
+
+1. Copy probe/targets.example.json to probe/targets.json, replace the examples with approved targets. Each entry maps (type,target) to a trusted host/port/path/TLS configuration. Use tls:true for secure Redis or WebSocket; ssl always validates TLS. Never use an untrusted target mapping. Do not commit private topology or credentials.
+2. Generate a 64-character lowercase hex token with Node crypto.randomBytes(32). Set PROBE_TOKEN in the probe process environment and as a Worker secret (wrangler secret put PROBE_TOKEN). Use TLS and a private/authenticated ingress or reverse proxy; the probe itself listens on loopback HTTP by default. Never expose its raw HTTP port publicly. Use an exact HTTPS /check URL in PROBE_URL.
+3. Configure PROBE_TARGETS in Worker vars as a JSON string of matching [{ "type":"tcp", "target":"api.example.com:443" }] entries. Set PROBE_URL to the HTTPS endpoint, enable monitoring and redeploy. Start the probe with node probe/server.mjs (optional PROBE_CONFIG, PORT and PROBE_HOST). Docker: build from probe/ as context; mount your targets file read-only at /config/targets.json and inject PROBE_TOKEN at runtime. Put it behind a TLS reverse proxy.
+4. Create a matching draft and activate. Probe outages/configuration errors are unknown, not target failures. The probe accepts eight concurrent authenticated commands and caps input at 4 KiB; network reads are capped at 8 KiB. Use a trusted ingress rate limit. No arbitrary connection credentials, authenticated Redis, WebSocket application frames or database queries. TLS validation includes trust chain and hostname, with 30-day warning code. PostgreSQL, MySQL, MCP, rollups and regional orchestration remain pending.

@@ -6,3 +6,5 @@
 - Monitoring engine and status publishing remain planned.
 
 - Checkpoint 2A: bounded scheduled HTTP/DNS/heartbeat checks, operator target approval, fenced leases, retained history and monitor activation/pause.
+
+- Checkpoint 2B: fixed RPC calls, configured RDAP lookup and optional allowlisted TCP/Redis/WebSocket/TLS probe.

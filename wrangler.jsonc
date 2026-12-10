@@ -18,6 +18,9 @@
   },
   "vars": {
     "MONITORING_ENABLED": "false",
-    "HTTP_TARGETS": "[]"
+    "HTTP_TARGETS": "[]",
+    "RDAP_TARGETS": "[]",
+    "PROBE_TARGETS": "[]",
+    "PROBE_URL": ""
   }
 }

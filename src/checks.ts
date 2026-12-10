@@ -1,6 +1,7 @@
+import {extended,probeTypes,probeEndpoint,rdapEndpoint} from './adapters.ts';
 import {all,stmt,batch,type Env,type Database} from './db.ts';
 import {random,digest} from './auth.ts';
-export const activeTypes=['http','dns','heartbeat'] as const;
+export const activeTypes=['http','dns','heartbeat','evm','solana','domain',...probeTypes] as const;
 export const enabled=(env:Env)=>env.MONITORING_ENABLED==='true';
 export const GRACE_MS=60000,MAX_PER_TICK=4,LEASE_MS=120000,MAX_RESPONSE=65536;
 export type CheckResult={status:'up'|'down'|'unknown';latency_ms:number|null;code:string};
@@ -28,7 +29,7 @@ export function approved(raw:string,env:Env){
  }catch{return null}
 }
 export function activationAllowed(m:{type:string;target:string},env:Env){
- return enabled(env)&&(m.type==='http'?!!approved(m.target,env):m.type==='dns'?!!dnsName(m.target):m.type==='heartbeat');
+ return enabled(env)&&(['http','evm','solana'].includes(m.type)?!!approved(m.target,env):m.type==='dns'?!!dnsName(m.target):m.type==='domain'?!!dnsName(m.target)&&!!rdapEndpoint(m.target,env,safeURL):m.type==='heartbeat'?true:!!probeEndpoint(m.type,m.target,env,safeURL));
 }
 async function boundedBody(r:Response,limit=MAX_RESPONSE){
  const reader=r.body?.getReader();if(!reader)return '';
@@ -70,7 +71,7 @@ export async function execute(m:ScheduledMonitor,env:Env,fetcher:Fetcher=fetch,n
    if(!Array.isArray(data.Answer)||!data.Answer.some((a:unknown)=>a&&typeof a==='object'&&(a as {type?:number}).type===1))return result('down','dns_no_a_record',elapsed());
    return result('up','dns_a_record',elapsed());
   }
-  return result('unknown','adapter_unavailable');
+  return await extended(m,env,fetcher,controller.signal,approved,safeURL,now);
  }catch(e){return result(m.type==='dns'?'unknown':'down',timedOut?'timeout':e instanceof Error&&e.message==='response_limit'?'response_limit':'network_error',elapsed())}
  finally{clearTimeout(timer)}
 }
@@ -95,7 +96,7 @@ export async function heartbeat(req:Request,env:Env){
 }
 export async function claim(db:Database,now:number,limit=MAX_PER_TICK){
  const lease=random();
- return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat') ORDER BY next_check_at,id LIMIT ?) RETURNING id,type,target,interval_seconds,timeout_ms,keyword,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
+ return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl') ORDER BY next_check_at,id LIMIT ?) RETURNING id,type,target,interval_seconds,timeout_ms,keyword,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
 }
 export async function finish(db:Database,m:ScheduledMonitor,r:CheckResult,now:number){
  // Fence writes by lease, slot and current state. Pausing invalidates the lease.

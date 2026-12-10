@@ -1,0 +1,28 @@
+[
+  {
+    "type": "tcp",
+    "target": "api.example.com:443",
+    "host": "api.example.com",
+    "port": 443
+  },
+  {
+    "type": "redis",
+    "target": "redis.example.com:6379",
+    "host": "redis.example.com",
+    "port": 6379
+  },
+  {
+    "type": "websocket",
+    "target": "wss://api.example.com/socket",
+    "host": "api.example.com",
+    "port": 443,
+    "tls": true,
+    "path": "/socket"
+  },
+  {
+    "type": "ssl",
+    "target": "api.example.com",
+    "host": "api.example.com",
+    "port": 443
+  }
+]

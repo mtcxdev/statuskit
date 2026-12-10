@@ -11,7 +11,7 @@ export function loadTargets(raw){
  if(!Array.isArray(a)||a.length>100)throw Error('Expected up to 100 targets');
  const seen=new Set();
  return a.map(x=>{
-  if(!x||!types.includes(x.type)||typeof x.target!=='string'||!x.target.length||x.target.length>2048||typeof x.host!=='string'||!x.host.length||x.host.length>253||/[\s/\\]/.test(x.host)||!Number.isInteger(x.port)||x.port<1||x.port>65535)throw Error('Invalid target');
+  if(!x||!types.includes(x.type)||typeof x.target!=='string'||!x.target.length||x.target.length>2048||typeof x.host!=='string'||!x.host.length||x.host.length>253||(!net.isIP(x.host)&&!/^[a-zA-Z0-9.-]{1,253}$/.test(x.host))||!Number.isInteger(x.port)||x.port<1||x.port>65535)throw Error('Invalid target');
   const key=JSON.stringify([x.type,x.target]);if(seen.has(key))throw Error('Duplicate target');seen.add(key);
   const path=x.path??'/';
   if(typeof path!=='string'||!path.startsWith('/')||path.length>1024||/[\x00-\x20\x7f]/.test(path))throw Error('Invalid path');

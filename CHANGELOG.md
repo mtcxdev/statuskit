@@ -18,3 +18,5 @@
 - Checkpoint 4A: rollup-based dashboard, monitor inspection, state filters/search/pagination and scoped configuration editing.
 
 - Checkpoint 4B: one-time workspace invitations, member role management, password rotation, session revocation and UTC date/time inputs.
+
+- Checkpoint 5A: opt-in public status pages, component aliases and grouping, branding, history, generic incidents, JSON/RSS/Atom and SVG badges.

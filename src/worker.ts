@@ -1,3 +1,5 @@
+import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
+import {builder,renderStatus,feed,badge,publicCss} from './status-ui.ts';
 import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanInvites} from './team.ts';
 import {sessions,revokeSessions,changePassword} from './account.ts';
 import {rangeOf,filterOf,paginate,projectHours,incidentCount} from './analytics.ts';
@@ -36,9 +38,20 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  const url=new URL(req.url),path=url.pathname,method=req.method;
  if(method==='GET'&&path==='/assets/app.css')return respond(css,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
+ if(method==='GET'&&path==='/assets/status.css')return respond(publicCss,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
+  if(method==='GET'&&path.startsWith('/status/')){
+   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg))?$/.exec(path);
+   if(!match)return error('Status page not found',404);
+   const data=await publicPage(env,match[1]);
+   if(!data)return error('Status page not found',404);
+   if(match[2]==='status.json')return json(data);
+   if(match[2]==='rss.xml'||match[2]==='atom.xml')return respond(feed(data,url.origin,match[2]==='atom.xml'),200,match[2]==='atom.xml'?'application/atom+xml; charset=utf-8':'application/rss+xml; charset=utf-8');
+   if(match[2]==='badge.svg')return respond(badge(data),200,'image/svg+xml; charset=utf-8');
+   return respond(renderStatus(data));
+  }
   if(method==='POST'&&path==='/api/heartbeat')return await heartbeat(req,env);
   if(method==='POST'&&!sameOrigin(req))return error('Origin not allowed',403);
   if(method==='POST'&&['/auth/login','/auth/register'].includes(path)){
@@ -128,6 +141,20 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(!idValid(b.id)||!await editMonitor(env.DB,user.id,w,p,b.id,b))return error('Monitor must be paused or draft; target and type cannot change',409);
     return redirect(pathFor('checks',w,p)+'&id='+b.id);
    }
+   if(path.startsWith('/status-pages/')){
+    if(!canManage(project.role))return error('Forbidden',403);
+    const action=path.slice('/status-pages/'.length),id=b.id;
+    let ok=false;
+    if(action==='create')ok=await createPage(env.DB,user.id,w,p,b);
+    else if(idValid(id)){
+     if(action==='edit')ok=await editPage(env.DB,user.id,w,p,id,b);
+     else if(action==='publish'||action==='unpublish')ok=await publishPage(env.DB,user.id,w,p,id,action==='publish');
+     else if(action==='component-add')ok=await addComponent(env.DB,user.id,w,p,b);
+     else if(action==='component-edit')ok=await editComponent(env.DB,user.id,w,p,id,b);
+     else if(action==='component-remove')ok=await removeComponent(env.DB,user.id,w,p,id);
+    }
+    return ok?redirect(pathFor('status-pages',w,p)):error('Status page action unavailable or invalid',409);
+   }
    if(path.startsWith('/team/')){
     if(!canManage(project.role))return error('Forbidden',403);
     if(path==='/team/invite'){
@@ -156,7 +183,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    const monitors=await listMonitors(env.DB,user.id,w,p);
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env),data));
   }
-  if(method==='GET'&&['/overview','/monitors','/settings','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly'].includes(path)){
+  if(method==='GET'&&['/overview','/monitors','/settings','/status-pages','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly'].includes(path)){
    if(path==='/api/projects')return json({projects});
    const monitors=await listMonitors(env.DB,user.id,w,p);
    if(path==='/api/monitors')return json({monitors,monitoring:enabled(env)});
@@ -175,10 +202,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);
- }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
+ }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
 export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};

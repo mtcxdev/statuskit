@@ -10,7 +10,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -147,4 +147,64 @@ test('account mutations reject cross origin',async()=>{
  assert.equal((await post(env,'/account/sessions',{mode:'all'},c,{origin:'https://evil.test'})).status,403);
  assert.equal((await post(env,'/join',{token:'x'},c,{origin:'https://evil.test'})).status,403);
  assert.equal((await get(env,'/api/workspaces',c)).status,200);
+});
+
+test('public status page is private until explicitly published and hides internal data',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true'}),owner=await register(env),s=await workspace(env,owner);
+ assert.equal((await post(env,'/monitors',draft(s,{name:'Internal secret monitor',target:'https://private.example.com/secret'}),owner)).status,303);
+ const m=db.prepare('SELECT id FROM monitors').get().id;
+ const b={...s,slug:'public-demo',title:'Acme & <status>',description:'Public service status',theme:'dark',layout:'compact',accent:'blue',auto_incidents:1};
+ assert.equal((await post(env,'/status-pages/create',b,owner)).status,303);
+ const id=db.prepare('SELECT id FROM status_pages').get().id;
+ assert.equal((await get(env,'/status/public-demo')).status,404);
+ assert.equal((await post(env,'/status-pages/publish',{...s,id},owner)).status,409);
+ assert.equal((await post(env,'/status-pages/component-add',{...s,id,monitor_id:m,name:'Public API',group_name:'Services',position:10},owner)).status,303);
+ assert.equal((await post(env,'/status-pages/publish',{...s,id},owner)).status,303);
+ const now=Date.now();
+ db.prepare("UPDATE monitors SET state='up' WHERE id=?").run(m);
+ db.prepare("INSERT INTO check_results(monitor_id,slot,checked_at,status,latency_ms,code) VALUES (?,?,?,?,?,?)").run(m,now,now,'up',10,'private-code');
+ const result=await get(env,'/status/public-demo/status.json'),data=await result.json();
+ assert.equal(result.status,200);assert.equal(result.headers.get('cache-control'),'no-store');assert.equal(data.status,'operational');assert.equal(data.components[0].name,'Public API');assert.equal(data.components[0].history.length,90);assert.equal(data.components[0].success,100);
+ assert.ok(!JSON.stringify(data).includes(m));assert.ok(!JSON.stringify(data).includes('private.example.com'));assert.ok(!JSON.stringify(data).includes('Internal secret monitor'));assert.ok(!JSON.stringify(data).includes('private-code'));
+ const html=await (await get(env,'/status/public-demo')).text();assert.match(html,/Acme &amp; &lt;status&gt;/);assert.match(html,/Public API/);assert.match(html,/layout-compact/);assert.ok(!html.includes('private.example.com'));
+ assert.equal((await post(env,'/status-pages/unpublish',{...s,id},owner)).status,303);
+ for(const suffix of ['', '/status.json','/rss.xml','/atom.xml','/badge.svg'])assert.equal((await get(env,'/status/public-demo'+suffix)).status,404);
+});
+test('public incident feeds only show opted-in generic incident summaries and public maintenance dates',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true'}),c=await register(env),s=await workspace(env,c);await post(env,'/monitors',draft(s),c);
+ const m=db.prepare('SELECT id FROM monitors').get().id;
+ const b={...s,slug:'incident-demo',title:'Service & status',auto_incidents:0};
+ await post(env,'/status-pages/create',b,c);const id=db.prepare('SELECT id FROM status_pages').get().id;
+ await post(env,'/status-pages/component-add',{...s,id,monitor_id:m,name:'Public & API'},c);await post(env,'/status-pages/publish',{...s,id},c);
+ const now=Date.now();db.prepare("UPDATE status_components SET added_at=?").run(now-1000);db.prepare("UPDATE status_pages SET published_at=?").run(now-1000);
+ db.prepare("INSERT INTO incidents(id,monitor_id,opened_at,resolved_at,reason,postmortem) VALUES (?,?,?,?,?,?)").run('old',m,now-5000,now-3000,'internal old reason','secret');
+ db.prepare("INSERT INTO incidents(id,monitor_id,opened_at,resolved_at,reason,postmortem) VALUES (?,?,?,?,?,?)").run('new',m,now-500,null,'private outage cause','private postmortem');
+ db.prepare("INSERT INTO maintenance_windows VALUES (?,?,?,?,?,?)").run('mw',m,now+10000,now+30000,'private maintenance reason',now);
+ let data=await (await get(env,'/status/incident-demo/status.json')).json();assert.equal(data.incidents.length,0);assert.equal(data.maintenance.length,1);
+ assert.equal((await post(env,'/status-pages/edit',{...b,id,auto_incidents:1},c)).status,303);
+ data=await (await get(env,'/status/incident-demo/status.json')).json();assert.equal(data.incidents.length,1);assert.equal(data.incidents[0].component,'Public & API');assert.ok(!JSON.stringify(data).includes('private'));
+ for(const suffix of ['/rss.xml','/atom.xml','/badge.svg']){const r=await get(env,'/status/incident-demo'+suffix);assert.equal(r.status,200);const body=await r.text();assert.ok(!body.includes('private'));if(suffix.endsWith('.xml'))assert.match(body,/Public &amp; API disruption/);else assert.match(body,/<svg/)}
+});
+test('public page writes require administrator and same-project components',async()=>{
+ const {env,db}=fixture(),a=await register(env,'a@example.test'),b=await register(env,'b@example.test','192.0.2.2'),s=await workspace(env,a),other=await workspace(env,b);
+ await post(env,'/monitors',draft(other),b);const m=db.prepare('SELECT id FROM monitors').get().id;
+ const config={...s,slug:'scope-test',title:'Scope'};
+ assert.equal((await post(env,'/status-pages/create',config,a)).status,303);
+ const id=db.prepare('SELECT id FROM status_pages').get().id;
+ assert.equal((await post(env,'/status-pages/component-add',{...s,id,monitor_id:m,name:'Wrong'},a)).status,409);
+ assert.equal((await post(env,'/status-pages/publish',{...other,id},b)).status,409);
+ assert.equal((await post(env,'/status-pages/create',{...other,slug:'scope-test',title:'Duplicate'},b)).status,409);
+ const uid=db.prepare("SELECT id FROM users WHERE email='b@example.test'").get().id;db.prepare("INSERT INTO memberships VALUES (?,?,'viewer')").run(s.w,uid);
+ assert.equal((await post(env,'/status-pages/create',{...s,slug:'viewer-test',title:'Viewer'},b)).status,403);
+ const html=await (await get(env,'/status-pages'+qs(s),b)).text();assert.ok(!html.includes('Create status page'));
+});
+test('public component edits and removal are scoped, empty published page remains unknown',async()=>{
+ const {env,db}=fixture(),c=await register(env),s=await workspace(env,c);await post(env,'/monitors',draft(s),c);const m=db.prepare('SELECT id FROM monitors').get().id;
+ await post(env,'/status-pages/create',{...s,slug:'component-test',title:'Page'},c);const id=db.prepare('SELECT id FROM status_pages').get().id;
+ await post(env,'/status-pages/component-add',{...s,id,monitor_id:m,name:'Original'},c);await post(env,'/status-pages/publish',{...s,id},c);
+ const cid=db.prepare('SELECT id FROM status_components').get().id;
+ assert.equal((await post(env,'/status-pages/component-edit',{...s,id:cid,name:'Edited',group_name:'Group',position:2},c)).status,303);
+ let data=await (await get(env,'/status/component-test/status.json')).json();assert.equal(data.components[0].name,'Edited');assert.equal(data.status,'unknown');
+ assert.equal((await post(env,'/status-pages/component-remove',{...s,id:cid},c)).status,303);
+ data=await (await get(env,'/status/component-test/status.json')).json();assert.equal(data.status,'unknown');assert.equal(data.components.length,0);
 });

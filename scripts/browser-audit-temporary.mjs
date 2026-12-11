@@ -24,7 +24,7 @@ export async function browserAudit({origin,password,qs,id,directoryPath,preferen
      const r=await page.goto(origin+path);assert.equal(r?.status(),200,name+' navigation');
      await page.evaluate(()=>document.querySelectorAll('details').forEach(el=>el.open=true));
      const dimensions=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth,main:!!document.querySelector('main')}));
-     if(!dimensions.main||dimensions.content>dimensions.viewport+1)failures.push({name,width,theme,...dimensions});
+     if(!dimensions.main||dimensions.content>dimensions.viewport+1){const offenders=await page.evaluate(()=>[...document.querySelectorAll('main *')].filter(el=>el.getBoundingClientRect().right>document.documentElement.clientWidth+1&&!el.closest('.table-wrap')).slice(0,12).map(el=>({tag:el.tagName,cls:typeof el.className==='string'?el.className:'svg',width:Math.round(el.getBoundingClientRect().width)})));failures.push({name,width,theme,...dimensions,offenders});}
     }
    }
   }

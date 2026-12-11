@@ -25,7 +25,7 @@ export async function hashPassword(password:string,salt:string,pepper:string,ite
  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:unhex(salt),iterations},k,256));
 }
 export const configured=(env:Env)=>typeof env.AUTH_PEPPER==='string'&&env.AUTH_PEPPER.length>=32;
-export const signupEnabled=(env:Env)=>typeof env.SIGNUP_CODE==='string'&&env.SIGNUP_CODE.length>=16;
+export const signupEnabled=(env:Env)=>env.SIGNUP_ENABLED!=='false'&&typeof env.SIGNUP_CODE==='string'&&env.SIGNUP_CODE.length>=16;
 export function cookie(token:string,age=SESSION_MS/1000){return '__Host-sk_session='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age}
 export function readCookie(req:Request){
  const values=(req.headers.get('cookie')??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('__Host-sk_session='));
@@ -38,13 +38,13 @@ export async function session(req:Request,env:Env):Promise<Session|null>{
  const token=readCookie(req);if(!token)return null;
  return stmt(env.DB,'SELECT u.id,u.email,s.hash,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>?',await digest(token),Date.now()).first<Session>();
 }
-async function issue(env:Env,id:string,expectedHash:string,generation:string|null=null){
+export async function issue(env:Env,id:string,expectedHash:string,generation:string|null=null,linkGeneration:string|null=null){
  const token=random(32),hash=await digest(token),now=Date.now();
- const gate="COALESCE((SELECT generation FROM account_factors WHERE user_id=?),'')=?";
+ const gate="COALESCE((SELECT generation FROM account_factors WHERE user_id=?),'')=? AND (? IS NULL OR EXISTS(SELECT 1 FROM github_links WHERE user_id=? AND generation=?))";
  const results=await batch(env.DB,[
  stmt(env.DB,'DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE expires_at<=? LIMIT 100)',now),
- stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=? AND '+gate+') AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id,expectedHash,id,generation??'',id),
- stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=? AND '+gate,hash,now+SESSION_MS,id,expectedHash,id,generation??'')
+ stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=? AND '+gate+') AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id,expectedHash,id,generation??'',linkGeneration,id,linkGeneration,id),
+ stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=? AND '+gate,hash,now+SESSION_MS,id,expectedHash,id,generation??'',linkGeneration,id,linkGeneration)
  ]);return results[2].meta?.changes?token:null;
 }
 export async function attempt(env:Env,email:string,req:Request,namespace='auth'){

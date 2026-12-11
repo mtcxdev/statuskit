@@ -32,7 +32,7 @@ export async function authorize(req:Request,env:Env,now=Date.now()):Promise<{pri
  const header=req.headers.get('authorization')??'';
  if(!/^Bearer sk_api_[a-f0-9]{64}$/.test(header))return {status:401};
  const hash=await digest(header.slice(7)),minute=Math.floor(now/60000);
- const gate=env.REQUIRE_VERIFIED_EMAIL==='true'?" AND EXISTS(SELECT 1 FROM verified_emails v JOIN users u ON u.id=v.user_id AND u.email=v.email WHERE v.user_id=api_keys.created_by)":'';
+ const gate=(env.REQUIRE_VERIFIED_EMAIL==='true'?" AND EXISTS(SELECT 1 FROM verified_emails v JOIN users u ON u.id=v.user_id AND u.email=v.email WHERE v.user_id=api_keys.created_by)":'')+(env.REQUIRE_TOTP==='true'?" AND EXISTS(SELECT 1 FROM account_factors WHERE user_id=api_keys.created_by)":'');
  const row=await stmt(env.DB,"UPDATE api_keys SET last_used_at=?,rate_count=CASE WHEN rate_minute=? THEN rate_count+1 ELSE 1 END,rate_minute=? WHERE token_hash=? AND "+permission+gate+" AND (rate_minute<>? OR rate_count<60) RETURNING id,created_by,project_id,scope,(SELECT workspace_id FROM projects WHERE id=api_keys.project_id) AS workspace_id",now,minute,minute,hash,now,minute).first<Principal>();
  if(row)return {principal:row};
  const exists=await stmt(env.DB,"SELECT id FROM api_keys WHERE token_hash=? AND "+permission+gate,hash,now).first();

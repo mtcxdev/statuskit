@@ -1,4 +1,6 @@
-import {factorConfigured,factorOf,startFactor,enableFactor,disableFactor} from './totp.ts';
+import {githubConfig,githubLink,startGithub,githubCallback,readyGithub,finishGithub,unlinkGithub,oauthCookie} from './github-oauth.ts';
+import {githubPage} from './ui.ts';
+import {factorConfigured,factorEnrollmentEnabled,factorOf,startFactor,enableFactor,disableFactor} from './totp.ts';
 import {factorPage} from './ui.ts';
 import {identityConfig,requireVerified,verified,requestChallenge,confirmEmail,resetPassword} from './identity.ts';
 import {identityPage} from './ui.ts';
@@ -78,7 +80,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(!configured(env)||!env.DB)return json({ok:false},503);
   try{
    // Check binding and expected schema columns without reading or exposing tenant records.
-   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1)) AS ready").first();
+   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT github_id FROM github_links LIMIT 1)) AS ready").first();
    return json({ok:true});
   }catch{return json({ok:false},503)}
  }
@@ -117,7 +119,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(method==='POST'&&['/auth/login','/auth/register'].includes(path)){
    const signup=path.endsWith('register'),r=await authenticate(req,env,await input(req),signup);
    if('token'in r)return redirect('/overview',{'set-cookie':cookie(r.token)});
-   return respond(authPage(signup,signupEnabled(env),r.error,!!identityConfig(env)),r.status);
+   return respond(authPage(signup,signupEnabled(env),r.error,!!identityConfig(env),!!githubConfig(env)),r.status);
   }
   if(path==='/forgot'||path==='/reset'){
    if(!identityConfig(env))return error('Account email service is unavailable',503);
@@ -131,13 +133,27 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    const ok=await resetPassword(req,env,b);
    return ok?redirect('/login',{'set-cookie':cookie('',0)}):respond(identityPage('reset',typeof b.token==='string'?b.token:'','Reset unavailable, expired or invalid'),400);
   }
-  const user=await session(req,env);
-  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env),'',!!identityConfig(env)));
-  if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
-  if(method==='GET'&&path==='/api/push')return json(await deviceStatus(env,user));
-  if(method==='POST'&&path==='/api/push/unsubscribe'){
-   await unsubscribeDevice(env,user);return json({ok:true});
+  if(path==='/auth/github/start'&&method==='POST'){
+   const flow=await startGithub(req,env,'login');
+   return flow?redirect(flow.url,{'set-cookie':flow.cookie}):error('GitHub sign-in unavailable',400);
   }
+  if(path==='/auth/github/callback'&&method==='GET'){
+   return await githubCallback(req,env)?redirect('/auth/github/finish'):error('GitHub sign-in or linking unavailable. Start again.',400);
+  }
+  if(path==='/auth/github/finish'){
+   const flow=await readyGithub(req,env);
+   if(!flow)return error('GitHub session expired. Start again.',400);
+   if(method==='GET')return respond(githubPage(flow.mode==='link'?'confirm':'login',flow.github_login??''));
+   if(method!=='POST')return error('Not found',404);
+   const result=await finishGithub(req,env,await input(req),await session(req,env));
+   if(!result)return error('GitHub confirmation unavailable or invalid credentials',400);
+   const signedIn='token'in result&&typeof result.token==='string';
+   const r=redirect(signedIn?'/overview':'/login',{'set-cookie':signedIn?cookie(result.token!):cookie('',0)});
+   r.headers.append('set-cookie',oauthCookie('',0));return r;
+  }
+  const user=await session(req,env);
+  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env),'',!!identityConfig(env),!!githubConfig(env)));
+  if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
   if(method==='POST'&&path==='/auth/logout'){
    await run(env.DB,'DELETE FROM sessions WHERE hash=?',user.hash);return redirect('/login',{'set-cookie':cookie('',0)});
   }
@@ -157,7 +173,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(path==='/account/totp'||path.startsWith('/account/totp/')){
    if(method==='GET'&&path==='/account/totp'){
     const f=await factorOf(env,user.id);
-    return respond(factorPage(f?'enabled':factorConfigured(env)?'start':'unavailable'));
+    return respond(factorPage(f?'enabled':factorEnrollmentEnabled(env)?'start':'unavailable',{required:env.REQUIRE_TOTP==='true'}));
    }
    if(method!=='POST')return error('Not found',404);
    const b=await input(req);
@@ -170,9 +186,27 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     return codes?respond(factorPage('codes',{codes}),200,'text/html; charset=utf-8',{'set-cookie':cookie('',0)}):error('Enrollment expired or invalid code. Restart enrollment.',400);
    }
    if(path==='/account/totp/disable'){
+    if(env.REQUIRE_TOTP==='true')return error('Two-factor authentication is required by this installation.',403);
     return await disableFactor(req,env,user,b)?redirect('/login',{'set-cookie':cookie('',0)}):error('Invalid credentials or factor',400);
    }
    return error('Not found',404);
+  }
+  if(env.REQUIRE_TOTP==='true'&&!await factorOf(env,user.id))return path.startsWith('/api/')?json({error:'Two-factor enrollment required'},403):redirect('/account/totp');
+  if(method==='GET'&&path==='/api/push')return json(await deviceStatus(env,user));
+  if(method==='POST'&&path==='/api/push/unsubscribe'){
+   await unsubscribeDevice(env,user);return json({ok:true});
+  }
+  if(path==='/account/github'){
+   if(method==='GET'){const link=await githubLink(env,user.id);return respond(githubPage(link?'linked':githubConfig(env)?'start':'unavailable',link?.login??''))}
+   return error('Not found',404);
+  }
+  if(path==='/account/github/link'&&method==='POST'){
+   if(await githubLink(env,user.id))return error('Unlink the existing GitHub identity first',409);
+   const flow=await startGithub(req,env,'link',user);
+   return flow?redirect(flow.url,{'set-cookie':flow.cookie}):error('GitHub linking unavailable',400);
+  }
+  if(path==='/account/github/unlink'&&method==='POST'){
+   return await unlinkGithub(req,env,user,await input(req))?redirect('/login',{'set-cookie':cookie('',0)}):error('Invalid credentials or GitHub link',400);
   }
   if(method==='GET'&&path==='/join')return respond(acceptPage());
   if(method==='POST'&&path==='/join'){

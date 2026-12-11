@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -783,4 +783,80 @@ test('unavailable encryption key never bypasses configured factor',async()=>{
  delete env.TOTP_ENCRYPTION_KEY;
  assert.equal((await factorLogin(env,undefined)).status,400);assert.equal((await factorLogin(env,'123456')).status,400);
  assert.equal((await factorLogin(env,f.codes[0])).status,303);
+});
+
+const githubEnv={CONSOLE_ORIGIN:url,GITHUB_CLIENT_ID:'testclientid123',GITHUB_CLIENT_SECRET:'test-github-secret-not-real'};
+async function githubStart(env,mode,c=''){
+ const r=await post(env,mode==='link'?'/account/github/link':'/auth/github/start',{},c);
+ assert.equal(r.status,303,await r.clone().text());
+ const u=new URL(r.headers.get('location'));assert.equal(u.origin,'https://github.com');assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('redirect_uri'),url+'/auth/github/callback');
+ return {state:u.searchParams.get('state'),challenge:u.searchParams.get('code_challenge'),cookie:cookieOf(r)};
+}
+async function githubReturn(env,flow,id=12345,login='test-user',state=flow.state,cookie=flow.cookie){
+ const {githubCallback}=await import('../src/github-oauth.ts');
+ let calls=0;
+ const result=await githubCallback(new Request(url+'/auth/github/callback?state='+state+'&code=test-code',{headers:{cookie}}),env,async(u,i)=>{
+  calls++;
+  assert.equal(i.redirect,'manual');
+  if(calls===1){assert.equal(u,'https://github.com/login/oauth/access_token');assert.equal(i.body.get('code'),'test-code');const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(i.body.get('code_verifier')));assert.equal(Buffer.from(digest).toString('base64url'),flow.challenge);return Response.json({access_token:'test_provider_token',token_type:'bearer'})}
+  assert.equal(u,'https://api.github.com/user');assert.equal(new Headers(i.headers).get('authorization'),'Bearer test_provider_token');return Response.json({id,login,email:'a@example.test'});
+ });
+ return {result,calls};
+}
+test('GitHub OAuth requires explicit account linking, state and browser binding',async()=>{
+ const {env,db}=fixture(githubEnv),c=await register(env),s=await workspace(env,c),key=await apiKey(env,c,s),flow=await githubStart(env,'link',c);
+ assert.deepEqual(await githubReturn(env,flow,12345,'test-user','f'.repeat(64)),{result:false,calls:0});
+ assert.deepEqual(await githubReturn(env,flow,12345,'test-user',flow.state,''),{result:false,calls:0});
+ assert.deepEqual(await githubReturn(env,flow),{result:true,calls:2});
+ assert.deepEqual(await githubReturn(env,flow),{result:false,calls:0});
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM github_links').get().n,0);
+ assert.equal((await get(env,'/auth/github/finish',flow.cookie)).status,200);
+ assert.equal((await post(env,'/auth/github/finish',{password:PASSWORD},flow.cookie)).status,400);
+ assert.equal((await post(env,'/auth/github/finish',{password:'invalid-password'},c+'; '+flow.cookie)).status,400);
+ assert.equal((await post(env,'/auth/github/finish',{password:PASSWORD},c+'; '+flow.cookie)).status,303);
+ assert.equal(db.prepare('SELECT github_id FROM github_links').get().github_id,'12345');
+ assert.equal((await apiRequest(env,key,'/project')).status,401);assert.equal((await get(env,'/api/workspaces',c)).status,401);
+ const login=await githubStart(env,'login');assert.equal((await githubReturn(env,login,12345,'renamed-user')).result,true);
+ const response=await post(env,'/auth/github/finish',{},login.cookie);assert.equal(response.status,303);
+ assert.equal((await get(env,'/api/workspaces',cookieOf(response))).status,200);
+ assert.equal((await post(env,'/auth/github/finish',{},login.cookie)).status,400);
+ assert.ok(!JSON.stringify(db.prepare('SELECT * FROM github_links').all()).includes('test_provider_token'));
+});
+test('GitHub login does not auto-create or auto-link by email',async()=>{
+ const {env,db}=fixture(githubEnv);await register(env);
+ const flow=await githubStart(env,'login');assert.equal((await githubReturn(env,flow)).result,false);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get().n,1);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM github_links').get().n,0);
+ assert.equal((await post(env,'/auth/github/finish',{},flow.cookie)).status,400);
+});
+test('GitHub linked login preserves TOTP and verification requirements, unlink revokes access',async()=>{
+ const {env,db}=fixture({...githubEnv,...factorEnv}),c=await register(env),f=await enroll(env,db,c),active=cookieOf(await factorLogin(env,f.codes[0])),flow=await githubStart(env,'link',active);
+ assert.equal((await githubReturn(env,flow)).result,true);
+ assert.equal((await post(env,'/auth/github/finish',{password:PASSWORD},active+'; '+flow.cookie)).status,400);
+ assert.equal((await post(env,'/auth/github/finish',{password:PASSWORD,factor:f.codes[1]},active+'; '+flow.cookie)).status,303);
+ const login=await githubStart(env,'login');await githubReturn(env,login);
+ env.REQUIRE_VERIFIED_EMAIL='true';
+ assert.equal((await post(env,'/auth/github/finish',{factor:f.codes[2]},login.cookie)).status,400);
+ env.REQUIRE_VERIFIED_EMAIL='false';
+ assert.equal((await post(env,'/auth/github/finish',{},login.cookie)).status,400);
+ const r=await post(env,'/auth/github/finish',{factor:f.codes[2]},login.cookie);assert.equal(r.status,303);
+ const signed=cookieOf(r);
+ assert.equal((await post(env,'/account/github/unlink',{password:PASSWORD},signed)).status,400);
+ assert.equal((await post(env,'/account/github/unlink',{password:PASSWORD,factor:f.codes[3]},signed)).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM github_links').get().n,0);assert.equal((await get(env,'/api/workspaces',signed)).status,401);
+});
+test('optional TOTP enforcement blocks workspace and API until enrollment; opt-out does not disable existing factors',async()=>{
+ const {env,db}=fixture(factorEnv),c=await register(env),s=await workspace(env,c),key=await apiKey(env,c,s);
+ env.REQUIRE_TOTP='true';
+ assert.equal((await get(env,'/overview'+qs(s),c)).headers.get('location'),'/account/totp');
+ assert.equal((await get(env,'/api/workspaces',c)).status,403);assert.equal((await apiRequest(env,key,'/project')).status,401);
+ const f=await enroll(env,db,c),signed=cookieOf(await factorLogin(env,f.codes[0]));assert.equal((await get(env,'/api/workspaces',signed)).status,200);
+ assert.equal((await post(env,'/account/totp/disable',{password:PASSWORD,factor:f.codes[1]},signed)).status,403);
+ env.REQUIRE_TOTP='false';env.TOTP_ENROLLMENT_ENABLED='false';
+ assert.equal((await factorLogin(env,undefined)).status,400);
+ assert.equal((await factorLogin(env,f.codes[1])).status,303);
+});
+test('registration and new authenticator enrollment can be disabled independently',async()=>{
+ const {env}=fixture({...factorEnv,TOTP_ENROLLMENT_ENABLED:'false'}),c=await register(env);
+ assert.equal((await post(env,'/account/totp/start',{password:PASSWORD},c)).status,400);
+ env.SIGNUP_ENABLED='false';assert.equal((await post(env,'/auth/register',{email:'b@example.test',password:PASSWORD,code:CODE})).status,400);
 });

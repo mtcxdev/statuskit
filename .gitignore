@@ -11,3 +11,6 @@ coverage/
 *.log
 
 probe/targets.json
+
+# Generated deployment configuration
+.wrangler.statuskit.json

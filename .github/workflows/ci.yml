@@ -28,3 +28,5 @@ jobs:
         run: npx --no-install wrangler d1 migrations apply DB --local --persist-to "$RUNNER_TEMP/statuskit-d1"
       - name: Exercise actual local Worker and cron
         run: node scripts/runtime-smoke.mjs
+      - name: Generate environment placeholders without deploying
+        run: node scripts/setup.mjs --template

@@ -37,6 +37,10 @@
     "PUSH_SUBJECT": "",
     "CONSOLE_ORIGIN": "",
     "REQUIRE_VERIFIED_EMAIL": "false",
-    "AUTH_MAIL_FROM": ""
+    "AUTH_MAIL_FROM": "",
+    "REQUIRE_TOTP": "false",
+    "GITHUB_CLIENT_ID": "",
+    "SIGNUP_ENABLED": "true",
+    "TOTP_ENROLLMENT_ENABLED": "true"
   }
 }

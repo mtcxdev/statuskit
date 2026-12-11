@@ -4,6 +4,7 @@ const enc=new TextEncoder();
 const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
 const bytes=(s:string)=>Uint8Array.from(s.match(/../g)??[],x=>parseInt(x,16));
 export const factorConfigured=(env:Env)=>typeof env.TOTP_ENCRYPTION_KEY==='string'&&/^[a-f0-9]{64}$/.test(env.TOTP_ENCRYPTION_KEY);
+export const factorEnrollmentEnabled=(env:Env)=>factorConfigured(env)&&env.TOTP_ENROLLMENT_ENABLED!=='false';
 async function key(env:Env){
  if(!factorConfigured(env))throw Error('TOTP key unavailable');
  return crypto.subtle.importKey('raw',bytes(env.TOTP_ENCRYPTION_KEY!),{name:'AES-GCM'},false,['encrypt','decrypt']);
@@ -58,14 +59,14 @@ async function provePassword(req:Request,env:Env,user:Session,password:unknown){
  return row&&await equal(await hashPassword(password as string,row.salt,env.AUTH_PEPPER!,row.iterations),row.password_hash)?row.password_hash:null;
 }
 export async function startFactor(req:Request,env:Env,user:Session,password:unknown){
- if(!factorConfigured(env)||await factorOf(env,user.id))return null;
+ if(!factorEnrollmentEnabled(env)||await factorOf(env,user.id))return null;
  const hash=await provePassword(req,env,user,password);if(!hash)return null;
  const generation=random(),secret=crypto.getRandomValues(new Uint8Array(20)),box=await seal(env,user.id,generation,secret),now=Date.now();
  const row=await stmt(env.DB,"INSERT INTO factor_enrollment(user_id,generation,session_hash,password_hash,secret_box,expires_at) SELECT u.id,?,?,?,?,? FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=? AND u.password_hash=? AND s.hash=? AND s.expires_at>? AND NOT EXISTS(SELECT 1 FROM account_factors WHERE user_id=u.id) ON CONFLICT(user_id) DO UPDATE SET generation=excluded.generation,session_hash=excluded.session_hash,password_hash=excluded.password_hash,secret_box=excluded.secret_box,expires_at=excluded.expires_at RETURNING generation",generation,user.hash,hash,box,now+600000,user.id,hash,user.hash,now).first();
  return row?{generation,secret:base32(secret)}:null;
 }
 export async function enableFactor(req:Request,env:Env,user:Session,generation:unknown,code:unknown){
- if(!factorConfigured(env)||typeof generation!=='string'||!/^[a-f0-9]{32}$/.test(generation)||!await attempt(env,user.email,req,'factor-confirm'))return null;
+ if(!factorEnrollmentEnabled(env)||typeof generation!=='string'||!/^[a-f0-9]{32}$/.test(generation)||!await attempt(env,user.email,req,'factor-confirm'))return null;
  const now=Date.now(),p=await stmt(env.DB,"SELECT secret_box,password_hash FROM factor_enrollment WHERE user_id=? AND generation=? AND session_hash=? AND expires_at>?",user.id,generation,user.hash,now).first<{secret_box:string;password_hash:string}>();
  if(!p)return null;
  let step:number|null;

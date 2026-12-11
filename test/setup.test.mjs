@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {parseEnv} from 'node:util';
+import {generateTemplates,envLine,deploymentConfig,baseConfig,secretNames} from '../scripts/setup.mjs';
+test('build placeholders include all Worker environment fields and preserve existing secrets',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'statuskit-setup-test-'));
+ try{
+  const p=join(dir,'.env.statuskit'),d=join(dir,'.dev.vars');
+  writeFileSync(p,"AUTH_PEPPER='keep-this-existing-credential'\n");
+  generateTemplates(p,d);const a=readFileSync(p,'utf8'),values=parseEnv(a);
+  assert.equal(values.AUTH_PEPPER,'keep-this-existing-credential');
+  for(const k of [...Object.keys(baseConfig.vars),...secretNames])assert.ok(Object.hasOwn(values,k),k);
+  assert.equal(values.REQUIRE_TOTP,'false');assert.equal(values.REQUIRE_VERIFIED_EMAIL,'false');
+  assert.equal(values.GITHUB_CLIENT_ID,'');assert.equal(values.GITHUB_CLIENT_SECRET,'');
+  assert.equal(values.D1_DATABASE_ID,'');assert.equal(parseEnv(readFileSync(d,'utf8')).AUTH_PEPPER,'');
+  generateTemplates(p,d);assert.equal(readFileSync(p,'utf8'),a);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});
+test('dotenv serialization preserves JSON and secret text exactly',()=>{
+ for(const value of ['', 'literal $VAR #comment','{"key":"some value"}',"a'quote",'with space'])assert.equal(parseEnv(envLine('SECRET',value)).SECRET,value);
+ assert.throws(()=>envLine('SECRET','a\nb'),/Invalid/);
+});
+test('deployment validation rejects placeholders and optional feature misconfiguration; secrets not public vars',()=>{
+ const v={...baseConfig.vars,WORKER_NAME:'statuskit',D1_DATABASE_NAME:'statuskit',D1_DATABASE_ID:'12345678-1234-1234-1234-123456789abc',AUTH_PEPPER:'a'.repeat(64),SIGNUP_CODE:'b'.repeat(32),CONSOLE_ORIGIN:'https://console.example.com'};
+ const out=deploymentConfig(v);assert.equal(out.config.d1_databases[0].database_id,v.D1_DATABASE_ID);assert.equal(out.secrets.AUTH_PEPPER,v.AUTH_PEPPER);assert.equal(out.config.vars.AUTH_PEPPER,undefined);assert.equal(out.config.vars.REQUIRE_TOTP,'false');
+ assert.throws(()=>deploymentConfig({...v,D1_DATABASE_ID:'00000000-0000-0000-0000-000000000000'}),/database ID/);
+ assert.throws(()=>deploymentConfig({...v,REQUIRE_TOTP:'true'}),/TOTP/);
+ assert.throws(()=>deploymentConfig({...v,REQUIRE_TOTP:'true',TOTP_ENROLLMENT_ENABLED:'false',TOTP_ENCRYPTION_KEY:'a'.repeat(64)}),/TOTP/);
+ assert.throws(()=>deploymentConfig({...v,REQUIRE_VERIFIED_EMAIL:'true'}),/email/);
+ assert.throws(()=>deploymentConfig({...v,GITHUB_CLIENT_ID:'testclient123'}),/GitHub/);
+ assert.throws(()=>deploymentConfig({...v,PUSH_ENABLED:'true'}),/Web Push/);
+ assert.throws(()=>deploymentConfig({...v,STATUS_DOMAINS:'{"console.example.com":"public-page"}'}),/public status hostname/);
+ assert.ok(deploymentConfig({...v,SIGNUP_ENABLED:'false',SIGNUP_CODE:''}));
+});

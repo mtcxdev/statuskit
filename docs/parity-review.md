@@ -4,7 +4,7 @@ Reference: [OpenUptime repository README](https://github.com/mtcxdev/openuptime/
 
 | Area | StatusKit preview | Remaining parity work |
 |---|---|---|
-| Monitoring types | 13 types including TLS via trusted external probe | configurable HTTP methods/headers/auth, slow-response threshold implemented in 10A; richer DNS and MCP schema drift, regional HTTP |
+| Monitoring types | 13 types including TLS via trusted external probe | operator-approved methods/headers/auth/body profiles implemented in 10B; slow-response threshold implemented in 10A; richer DNS and MCP schema drift, regional HTTP |
 | Incident management | threshold lifecycle, ack, assignment, notes, postmortem, one-off maintenance and dependency suppression | recurring maintenance, richer dependencies and escalation/on-call |
 | Public pages | multiple branded pages, mapped domains, feeds, SVG badge, calendar, subscriber confirmation, manual announcements | automatic incident subscriber mail, embeds/access controls, richer page/incident CRUD and subscriber administration |
 | Alerts | 11 destination kinds, retry queues, quiet hours, reminders, escalation, generic session-bound browser push | native APNs, Cloudflare mail, signed Lark, persistent encrypted push, actual provider verification |

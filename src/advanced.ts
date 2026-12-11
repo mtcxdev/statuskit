@@ -1,3 +1,4 @@
+import {methods,profileName,requestOptions,type Method} from './http-profiles.ts';
 import {validSchema,matchesSchema} from './json-schema.ts';
 import {stmt,type Database,type Env} from './db.ts';
 import type {CheckResult} from './checks.ts';
@@ -5,7 +6,7 @@ import type {Fetcher} from './adapters.ts';
 type Approved=(url:string,env:Env)=>string|null;
 type Scalar=string|number|boolean|null;
 type Rule={kind:'contains'|'not_contains';value:string}|{kind:'header';name:string;value:string}|{kind:'json_exists';path:string}|{kind:'json_equals';path:string;value:Scalar}|{kind:'json_type';path:string;value:string}|{kind:'json_schema';path:string;schema:boolean|Record<string,unknown>};
-export interface Step {url:string;method:'GET'|'HEAD';statuses:number[];assertions:Rule[]}
+export interface Step {url:string;method:Method;statuses:number[];assertions:Rule[];profile?:string}
 const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const only=(o:Record<string,unknown>,ks:string[])=>Object.keys(o).every(k=>ks.includes(k));
 const text=(x:unknown,max=256):x is string=>typeof x==='string'&&x.length>0&&x.length<=max&&!/[\x00-\x1f\x7f]/.test(x);
@@ -29,15 +30,15 @@ export function parsePlan(raw:unknown):Step[]|null{
   if(!Array.isArray(v)||v.length>3)return null;
   const out:Step[]=[];
   for(const x of v){
-   if(!record(x)||!only(x,['url','method','statuses','assertions'])||!text(x.url,2048)||typeof x.method!=='string'||!['GET','HEAD'].includes(x.method)||!Array.isArray(x.statuses)||!x.statuses.length||x.statuses.length>10||!x.statuses.every(n=>Number.isInteger(n)&&n>=200&&n<=599&&!(n>=300&&n<400))||new Set(x.statuses).size!==x.statuses.length||!Array.isArray(x.assertions)||x.assertions.length>5)return null;
+   if(!record(x)||!only(x,['url','method','statuses','assertions','profile'])||!text(x.url,2048)||typeof x.method!=='string'||!(methods as readonly string[]).includes(x.method)||('profile' in x&&!profileName(x.profile))||(!['GET','HEAD'].includes(x.method)&&!profileName(x.profile))||!Array.isArray(x.statuses)||!x.statuses.length||x.statuses.length>10||!x.statuses.every(n=>Number.isInteger(n)&&n>=200&&n<=599&&!(n>=300&&n<400))||new Set(x.statuses).size!==x.statuses.length||!Array.isArray(x.assertions)||x.assertions.length>5)return null;
    const rules=x.assertions.map(ruleOf);if(rules.some(r=>r===null)||x.method==='HEAD'&&rules.some(r=>r?.kind!=='header'))return null;
-   out.push({url:x.url,method:x.method as Step['method'],statuses:x.statuses,assertions:rules as Rule[]});
+   out.push({url:x.url,method:x.method as Step['method'],statuses:x.statuses,assertions:rules as Rule[],...(profileName(x.profile)?{profile:x.profile}:{})});
   }
   return JSON.stringify(out).length<=6000?out:null;
  }catch{return null}
 }
-export function validPlan(plan:Step[],target:string,env:Env,approved:Approved){
- return !plan.length||approved(target,env)===plan[0].url&&plan.every(s=>approved(s.url,env)===s.url);
+export function validPlan(plan:Step[],target:string,env:Env,approved:Approved,project?:string){
+ return !plan.length||approved(target,env)===plan[0].url&&plan.every(s=>approved(s.url,env)===s.url&&requestOptions(s,env,project)!==null);
 }
 export function pointer(root:unknown,path:string):{found:boolean;value:unknown}{
  let v=root;
@@ -53,12 +54,14 @@ async function bounded(r:Response){
  const decoder=new TextDecoder(),parts:string[]=[];let n=0;
  try{while(true){const x=await reader.read();if(x.done)break;n+=x.value.byteLength;if(n>65536){void reader.cancel().catch(()=>{});throw Error('response_limit')}parts.push(decoder.decode(x.value,{stream:true}))}parts.push(decoder.decode());return parts.join('')}finally{reader.releaseLock()}
 }
-export async function runPlan(plan:Step[],keyword:string,fetcher:Fetcher,signal:AbortSignal,elapsed:()=>number):Promise<CheckResult>{
+export async function runPlan(plan:Step[],keyword:string,fetcher:Fetcher,signal:AbortSignal,elapsed:()=>number,env:Env,project?:string):Promise<CheckResult>{
  const result=(status:CheckResult['status'],code:string)=>({status,code,latency_ms:elapsed()});
+ const options=plan.map(s=>requestOptions(s,env,project));
+ if(options.some(v=>v===null))return result('unknown','http_profile_unavailable');
  for(const [i,s] of plan.entries()){
   const prefix='step_'+(i+1)+'_';
   if(signal.aborted)return result('down','timeout');
-  const r=await fetcher(s.url,{method:s.method,redirect:'manual',cache:'no-store',headers:{accept:'*/*'},signal});
+  const r=await fetcher(s.url,{...options[i]!,redirect:'manual',cache:'no-store',signal});
   const discard=()=>{void r.body?.cancel().catch(()=>{})};
   if(!s.statuses.includes(r.status)){discard();return result('down',prefix+'status_mismatch')}
   for(const a of s.assertions)if(a.kind==='header'&&r.headers.get(a.name)!==a.value){discard();return result('down',prefix+'header_mismatch')}
@@ -84,7 +87,7 @@ const member="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=
 export async function savePlan(db:Database,env:Env,u:string,w:string,p:string,id:string,raw:unknown,approved:Approved){
  const plan=parsePlan(raw);if(!plan)return false;
  const m=await stmt(db,"SELECT target FROM monitors WHERE id=? AND workspace_id=? AND project_id=? AND type='http' AND state IN ('draft','paused') AND "+member,id,w,p,w,u).first<{target:string}>();
- if(!m||!validPlan(plan,m.target,env,approved))return false;
+ if(!m||!validPlan(plan,m.target,env,approved,p))return false;
  return !!await stmt(db,"UPDATE monitors SET http_plan=?,keyword='' WHERE id=? AND workspace_id=? AND project_id=? AND type='http' AND state IN ('draft','paused') AND target=? AND "+member+" RETURNING id",JSON.stringify(plan),id,w,p,m.target,w,u).first();
 }
 export async function saveSlo(db:Database,u:string,w:string,p:string,id:string,raw:unknown,now=Date.now()){

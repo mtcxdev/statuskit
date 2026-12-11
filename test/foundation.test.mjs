@@ -875,3 +875,21 @@ test('slow response configuration is scoped, bounded and editable only while ina
  assert.equal((await apiRequest(env,k,path+'/slow','POST',{slow_ms:null})).status,200);
  assert.equal(db.prepare('SELECT slow_ms FROM monitors').get().slow_ms,null);
 });
+
+test('HTTP profile aliases are project-scoped, rechecked at activation and never expose secret config',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true',HTTP_TARGETS:'["https://example.com/health"]'}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s),other=await workspace(env,c,'Other'),otherKey=await apiKey(env,c,other);
+ const secret='private-profile-test-value';
+ env.HTTP_REQUEST_PROFILES=JSON.stringify({health:{project_id:s.p,url:'https://example.com/health',method:'POST',headers:{authorization:'Bearer '+secret},body:'{}'}});
+ const draftBody={name:'API',type:'http',target:'https://example.com/health'};
+ const id=(await (await apiRequest(env,k,'/monitors','POST',draftBody)).json()).id,foreign=(await (await apiRequest(env,otherKey,'/monitors','POST',draftBody)).json()).id;
+ const plan=[{url:draftBody.target,method:'POST',profile:'health',statuses:[200],assertions:[]}];
+ assert.equal((await apiRequest(env,otherKey,'/monitors/'+foreign+'/http-plan','POST',{plan})).status,409);
+ assert.equal((await apiRequest(env,k,'/monitors/'+id+'/http-plan','POST',{plan})).status,200);
+ const response=await (await apiRequest(env,k,'/monitors/'+id+'/http-plan')).text();
+ assert.ok(!response.includes(secret));assert.deepEqual(JSON.parse(response).plan,plan);
+ const stored=env.HTTP_REQUEST_PROFILES;env.HTTP_REQUEST_PROFILES='{}';
+ assert.equal((await apiRequest(env,k,'/monitors/'+id+'/activate','POST',{})).status,409);
+ env.HTTP_REQUEST_PROFILES=stored;
+ assert.equal((await apiRequest(env,k,'/monitors/'+id+'/activate','POST',{})).status,200);
+ assert.ok(!JSON.stringify(db.prepare('SELECT * FROM monitors').all()).includes(secret));
+});

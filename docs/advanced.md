@@ -37,3 +37,13 @@ Example: `{"kind":"json_schema","path":"","schema":{"type":"object","required":[
 ## Slow response policy
 
 Optional threshold for HTTP monitors and workflows. Successful observations above the configured threshold report degraded health and count toward the incident failure streak, while remaining successful for availability. Equality is not slow. Unknown or failed checks keep their original outcome. The threshold must be less than the timeout; only paused or draft HTTP monitors can change it. No separate historical degraded-count series or latency SLO yet.
+
+## Operator-managed HTTP request profiles
+
+Set the optional Worker secret `HTTP_REQUEST_PROFILES` via the interactive setup or Wrangler secret management. Example (fictional project ID and token):
+
+```json
+{"health":{"project_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","url":"https://example.com/health","method":"POST","headers":{"authorization":"Bearer REPLACE_WITH_TEST_TOKEN","content-type":"application/json","x-monitor-purpose":"health"},"body":"{\"probe\":true}"}}
+```
+
+In the monitor workflow, use only the alias: `{"url":"https://example.com/health","method":"POST","profile":"health","statuses":[200],"assertions":[]}`. GET/HEAD may run without a profile; OPTIONS, POST, PUT, PATCH and DELETE require an exact matching profile. The profile fixes project, canonical allowlisted URL, method, headers and optional body; there is no user substitution, interpolation or arbitrary secret reference. GET/HEAD/OPTIONS cannot have bodies. Headers limited to accept, accept-language, content-type, authorization, x-api-key, x-request-id, x-monitor-purpose, x-client-id and x-client-version; ASCII printable values up to 2048 characters, at most eight headers, body <=4096 UTF-8 bytes, at most 50 profiles in a 64 KiB secret. Basic, Bearer and API-key authentication use the appropriate fixed header. All profiles and URLs are checked before any step, at save, activation and execution. Unavailable profiles produce unknown, never unauthenticated fallback. No redirects or cross-step credential propagation. Profiles are not returned through API or exported; aliases are visible to project members. Do not put secrets in assertions, URLs or names. Use a dedicated least-privilege health endpoint returning non-sensitive data: project editors can configure response assertions and observe results, so they are trusted to inspect endpoint behavior. Mutating methods can have side effects every scheduled check, including after a lease retry. Only explicitly approve idempotent synthetic test endpoints; do not use business transaction endpoints. Rotation/revocation is operator-managed by updating the Worker secret. No live requests were exercised by these tests.

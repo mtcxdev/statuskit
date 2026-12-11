@@ -48,3 +48,5 @@
 - Feature-parity 9B-2: GitHub OAuth with explicit linking, state/PKCE, optional TOTP enrollment requirement, and interactive environment/deployment setup.
 
 - Feature-parity 10A: optional HTTP slow-response threshold, degraded health, performance incident transitions and REST configuration.
+
+- Feature-parity 10B: operator-scoped HTTP request profiles with fixed methods, headers, authentication and bodies; conditional guided setup and secret placeholders.

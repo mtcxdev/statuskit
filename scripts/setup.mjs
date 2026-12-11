@@ -8,7 +8,7 @@ import {resolve,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
-export const secretNames=['AUTH_PEPPER','SIGNUP_CODE','TOTP_ENCRYPTION_KEY','AUTH_MAIL_KEY','AUTH_TOKEN_SECRET','GITHUB_CLIENT_SECRET','PROBE_TOKEN','ALERT_DESTINATIONS','STATUS_MAIL_KEY','STATUS_TOKEN_SECRET','PUSH_VAPID_JWK'];
+export const secretNames=['AUTH_PEPPER','SIGNUP_CODE','TOTP_ENCRYPTION_KEY','AUTH_MAIL_KEY','AUTH_TOKEN_SECRET','GITHUB_CLIENT_SECRET','PROBE_TOKEN','HTTP_REQUEST_PROFILES','ALERT_DESTINATIONS','STATUS_MAIL_KEY','STATUS_TOKEN_SECRET','PUSH_VAPID_JWK'];
 export const baseConfig=JSON.parse(readFileSync(join(root,'wrangler.jsonc'),'utf8'));
 const defaults={WORKER_NAME:baseConfig.name,D1_DATABASE_NAME:baseConfig.d1_databases[0].database_name,D1_DATABASE_ID:'',...baseConfig.vars,...Object.fromEntries(secretNames.map(k=>[k,'']))};
 const production=join(root,'.env.statuskit'),local=join(root,'.dev.vars');
@@ -119,6 +119,8 @@ async function interactive(){
   console.log('\nOptional monitoring and delivery');
   if(await flag('MONITORING_ENABLED','Enable scheduled monitor checks?')){
    await json('HTTP_TARGETS','Approved HTTP targets (JSON array)','array');
+   if(await yes('Configure authenticated or custom-method HTTP request profiles?',!!v.HTTP_REQUEST_PROFILES&&v.HTTP_REQUEST_PROFILES!=='{}'))await json('HTTP_REQUEST_PROFILES','Project-scoped HTTP request profiles (secret JSON object)','object',true);
+   else v.HTTP_REQUEST_PROFILES='{}';
    await json('RDAP_TARGETS','Approved RDAP targets (JSON array)','array');
    if(await yes('Configure trusted external probe?',!!v.PROBE_URL)){
     await field('PROBE_URL','Trusted HTTPS probe /check URL',x=>{try{return new URL(x).protocol==='https:'}catch{return false}});

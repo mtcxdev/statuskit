@@ -14,3 +14,36 @@ test('explicit expected non-2xx status',async()=>{assert.equal((await execute(mo
 test('workflow body cap',async()=>assert.equal((await execute(monitor([{...step,assertions:[{kind:'contains',value:'x'}]}]),env,async()=>new Response('x'.repeat(65537)))).code,'response_limit'));
 test('shared workflow timeout',async()=>{const m={...monitor([step,{...step,url:second}]),timeout_ms:20};let calls=0;const r=await execute(m,env,async(u,i)=>{calls++;if(u===first)return new Response('');return new Promise((_,reject)=>i.signal.addEventListener('abort',()=>reject(Error('abort'))))});assert.equal(calls,2);assert.equal(r.code,'timeout')});
 test('error budget exact threshold and no data',()=>{assert.equal(errorBudget(990,10,12,9900).breached,false);assert.equal(errorBudget(989,11,12,9900).remaining,-1);assert.equal(errorBudget(989,11,12,9900).breached,true);assert.equal(errorBudget(0,0,5,9900).breached,null);assert.equal(errorBudget(0,0,5,9900).remaining,null)});
+
+const project='a'.repeat(32),secret='test-only-secret';
+const profile={project_id:project,url:first,method:'POST',headers:{authorization:'Bearer '+secret,'content-type':'application/json','x-monitor-purpose':'health'},body:'{"probe":true}'};
+const profileEnv={...env,HTTP_REQUEST_PROFILES:JSON.stringify({health:profile})};
+const profiled={...step,method:'POST',profile:'health'};
+test('profile supplies custom method, authentication, headers and fixed body',async()=>{
+ const m={...monitor([profiled]),project_id:project};
+ let calls=0;const r=await execute(m,profileEnv,async(u,i)=>{calls++;assert.equal(u,first);assert.equal(i.method,'POST');assert.equal(i.redirect,'manual');assert.equal(i.cache,'no-store');assert.equal(new Headers(i.headers).get('authorization'),'Bearer '+secret);assert.equal(new Headers(i.headers).get('x-monitor-purpose'),'health');assert.equal(i.body,profile.body);return new Response('ok')});
+ assert.equal(r.status,'up');assert.equal(calls,1);assert.ok(!JSON.stringify(r).includes(secret));assert.ok(!JSON.stringify(parsePlan([profiled])).includes(secret));
+});
+test('all profiles are checked before any request; scope, URL, method and removal fail closed',async()=>{
+ for(const e of [{...profileEnv,HTTP_REQUEST_PROFILES:''},{...profileEnv,HTTP_REQUEST_PROFILES:JSON.stringify({health:{...profile,project_id:'b'.repeat(32)}})},{...profileEnv,HTTP_REQUEST_PROFILES:JSON.stringify({health:{...profile,url:second}})},{...profileEnv,HTTP_REQUEST_PROFILES:JSON.stringify({health:{...profile,method:'PUT'}})}]){
+  let calls=0;const r=await execute({...monitor([step,{...profiled}]),project_id:project},e,async()=>{calls++;return new Response('')});assert.equal(calls,0);assert.equal(r.status,'unknown');
+ }
+ const r=await execute({...monitor([profiled]),project_id:'b'.repeat(32)},profileEnv,async()=>assert.fail('cross project'));assert.equal(r.status,'unknown');
+});
+test('profile validation rejects unsafe headers, direct credentials, oversized bodies and redirect follow',async()=>{
+ const {requestOptions}=await import('../src/http-profiles.ts');
+ for(const headers of [{host:'other.example'},{cookie:'session=x'},{'x-forwarded-host':'other.example'},{authorization:'a\r\nb'},{Authorization:'x',authorization:'y'},{'content-length':'1'}]){
+  assert.equal(requestOptions(profiled,{...profileEnv,HTTP_REQUEST_PROFILES:JSON.stringify({health:{...profile,headers}})},project),null);
+ }
+ assert.equal(requestOptions(profiled,{...profileEnv,HTTP_REQUEST_PROFILES:JSON.stringify({health:{...profile,body:'é'.repeat(2049)}})},project),null);
+ assert.equal(parsePlan([{...profiled,headers:{authorization:'x'}}]),null);assert.equal(parsePlan([{...profiled,body:'{}'}]),null);assert.equal(parsePlan([{...profiled,profile:'../x'}]),null);
+ let calls=0;const r=await execute({...monitor([profiled,{...step,url:second}]),project_id:project},profileEnv,async(u,i)=>{calls++;assert.equal(i.redirect,'manual');return new Response(null,{status:302,headers:{location:'https://other.example/'}})});
+ assert.equal(r.code,'step_1_status_mismatch');assert.equal(calls,1);
+});
+test('non-GET methods need a valid profile; GET credentials never leak to following steps',async()=>{
+ const get={...profile,method:'GET',body:undefined},e={...profileEnv,HTTP_REQUEST_PROFILES:JSON.stringify({health:get})};
+ for(const method of ['OPTIONS','POST','PUT','PATCH','DELETE']){assert.equal(parsePlan([{...step,method}]),null);assert.ok(parsePlan([{...step,method,profile:'health'}]));}
+ let calls=0;
+ const r=await execute({...monitor([{...step,profile:'health'},{...step,url:second}]),project_id:project},e,async(u,i)=>{calls++;assert.equal(new Headers(i.headers).get('authorization'),calls===1?'Bearer '+secret:null);return new Response('ok')});
+ assert.equal(r.status,'up');assert.equal(calls,2);
+});

@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,9 +26,5 @@ jobs:
         run: npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/statuskit-bundle"
       - name: Apply all migrations to disposable local D1
         run: npx --no-install wrangler d1 migrations apply DB --local --persist-to "$RUNNER_TEMP/statuskit-d1"
-      - name: Prepare temporary Chromium inspection
-        run: |
-          npm install --prefix "$RUNNER_TEMP/statuskit-browser" --no-save --no-package-lock playwright@1.56.1
-          node "$RUNNER_TEMP/statuskit-browser/node_modules/playwright/cli.js" install chromium
-      - name: Exercise actual local Worker and cron with temporary browser inspection
-        run: STATUSKIT_BROWSER_MODULE="$RUNNER_TEMP/statuskit-browser/node_modules/playwright/index.mjs" node scripts/runtime-smoke.mjs
+      - name: Exercise actual local Worker and cron
+        run: node scripts/runtime-smoke.mjs

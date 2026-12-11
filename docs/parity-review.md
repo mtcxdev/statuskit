@@ -23,3 +23,7 @@ Reference: [OpenUptime repository README](https://github.com/mtcxdev/openuptime/
 - Dependency audit checks known advisories only. Readiness checks schema access and does not establish overall service health. Independent penetration, load, browser and provider validation remain required.
 
 The core checkpoints delivered a working preview, not the complete original feature list. Do not advertise full parity or tag a production release until gaps and risks are explicitly accepted.
+
+## Sampled browser validation
+
+Chromium on Ubuntu 24.04 (CI run 48759520233) confirmed actual form login after the referrer-policy fix and rendered the desktop overview, tablet monitor list, mobile dark settings and mobile public status page. All sampled viewport widths matched document scroll width. Screenshots were inspected; temporary browser harness removed. This does not establish exhaustive responsive, accessibility or installation coverage.

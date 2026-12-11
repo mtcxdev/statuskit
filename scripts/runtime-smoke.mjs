@@ -71,6 +71,36 @@ try{
  assert.ok(observed,'cron persisted heartbeat result in local D1');
  for(const schedule of ['*/2 * * * *','*/3 * * * *','1-59/2 * * * *','*/10 * * * *'])expected(await req('/cdn-cgi/local/scheduled?cron='+encodeURIComponent(schedule)),200,'scheduled '+schedule);
  const after=await expected(await get('/status/smoke-page/status.json'),200,'updated public status').json();assert.equal(after.status,'operational');
+
+ if(process.env.STATUSKIT_BROWSER_MODULE){
+  const {chromium}=await import(process.env.STATUSKIT_BROWSER_MODULE);
+  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+  try{
+   const ctx=await browser.newContext({viewport:{width:1280,height:800}});
+   const page=await ctx.newPage(),errors=[];
+   page.on('pageerror',e=>errors.push(e.message));
+   await page.goto(origin+'/login');await page.locator('input[name=email]').fill('operator@example.test');await page.locator('input[name=password]').fill(password);
+   await Promise.all([page.waitForURL(/\/overview/),page.locator('button[type=submit]').click()]);
+   await page.goto(origin+'/overview'+qs);await page.locator('main.main').waitFor();
+   const capture=async(name,path,width,height,dark=false)=>{
+    await page.setViewportSize({width,height});
+    await page.goto(origin+path);
+    await page.locator('main').waitFor();
+    await page.evaluate(dark=>{localStorage.setItem('statuskit.theme',dark?'dark':'light');document.documentElement.dataset.theme=dark?'dark':'light'},dark);
+    const layout=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,heading:document.querySelector('h1')?.textContent,theme:document.documentElement.dataset.theme}));
+    console.log('STATUSKIT_LAYOUT '+JSON.stringify({name,...layout}));
+    assert.ok(layout.scrollWidth<=width+1,name+' page horizontal overflow');
+    const img=(await page.screenshot({type:'jpeg',quality:42,animations:'disabled'})).toString('base64');
+    for(let i=0;i<img.length;i+=1600)console.log('STATUSKIT_IMAGE '+name+' '+i+' '+img.slice(i,i+1600));
+   };
+   await capture('desktop','/overview'+qs,1280,800);
+   await capture('tablet','/monitors'+qs,768,1000);
+   await capture('mobile','/settings'+qs,390,844,true);
+   await capture('public','/status/smoke-page',390,844);
+   assert.deepEqual(errors,[]);
+   console.log('Temporary Chromium audit passed.');
+  }finally{await browser.close()}
+ }
  expected(await post('/status-pages/unpublish',{...scope,id:pageId},cookie),303,'unpublish');expected(await get('/status/smoke-page/status.json'),404,'unpublished feed');
  expected(await api(key,'/monitors/'+id+'/pause','POST'),200,'pause');expected(await req('/api/heartbeat',{method:'POST',headers:{authorization:'Bearer '+heartbeat}}),401,'revoked heartbeat');
  expected(await post('/auth/logout',{},cookie),303,'logout');expected(await get('/api/workspaces',cookie),401,'revoked session');

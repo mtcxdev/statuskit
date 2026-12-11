@@ -3,7 +3,7 @@
 This branch is a gated self-hosted preview, not an unrestricted hosted monitoring service. Do not merge or tag solely because the Node source tests pass.
 
 ## Required checks
-- [ ] Hosted CI: dependency install, strict TypeScript, source suite, Wrangler dry-run bundle and disposable local D1 migrations all green.
+- [x] Hosted CI: dependency install, strict TypeScript, source suite, Wrangler dry-run bundle and disposable local D1 migrations all green at `13ca2dd`. [Run 48756349758](https://github.com/mtcxdev/statuskit/actions/runs/48756349758).
 - [ ] Generate and review package-lock.json from a trusted npm installation; use npm ci for reproducible CI thereafter. Audit dependencies and review Wrangler versions. No permanent browser screenshot suite or artifact upload is required.
 - [ ] Start Wrangler locally against freshly migrated D1; exercise signup/login/logout, workspace roles, monitor drafts and heartbeat, REST, MCP, public publishing, subscriber actions and cron. Test migration upgrade with a backed-up populated database.
 - [ ] Test browser layout at desktop, tablet and mobile widths, themes, keyboard navigation, overflow, PWA installation and notification permissions. Use temporary screenshots.

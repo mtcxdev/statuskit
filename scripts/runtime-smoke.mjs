@@ -3,11 +3,12 @@ import {spawn,execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHmac} from 'node:crypto';
 import {once} from 'node:events';
 const dir=mkdtempSync(join(tmpdir(),'statuskit-runtime-'));
 const wrangler=resolve('node_modules/wrangler/bin/wrangler.js'),origin='http://127.0.0.1:18765';
 const pepper=randomBytes(32).toString('hex'),code=randomBytes(24).toString('hex'),password='local-'+randomBytes(24).toString('hex');
+const mailSecret=randomBytes(32).toString('hex');
 const env={...process.env,WRANGLER_SEND_METRICS:'false'};
 let server=null,logs='';
 const cli=(...args)=>execFileSync(process.execPath,[wrangler,...args],{env,stdio:'pipe',timeout:45000});
@@ -22,7 +23,7 @@ async function req(path,opts={}){
 }
 async function start(){
  logs='';
- server=spawn(process.execPath,[wrangler,'dev','--local','--ip','127.0.0.1','--port','18765','--test-scheduled','--persist-to',dir,'--var','AUTH_PEPPER:'+pepper,'--var','SIGNUP_CODE:'+code,'--var','MONITORING_ENABLED:true'],{env,stdio:['ignore','pipe','pipe']});
+ server=spawn(process.execPath,[wrangler,'dev','--local','--ip','127.0.0.1','--port','18765','--test-scheduled','--persist-to',dir,'--var','AUTH_PEPPER:'+pepper,'--var','SIGNUP_CODE:'+code,'--var','MONITORING_ENABLED:true','--var','STATUS_ORIGIN:https://statuskit.invalid','--var','STATUS_MAIL_FROM:operator@example.test','--var','STATUS_MAIL_KEY:runtime-smoke-fake-key','--var','STATUS_TOKEN_SECRET:'+mailSecret],{env,stdio:['ignore','pipe','pipe']});
  for(const stream of [server.stdout,server.stderr])stream.on('data',c=>{logs=(logs+String(c)).slice(-12000)});
  for(let i=0;i<120;i++){if(server.exitCode!==null)throw Error('Wrangler exited');try{const r=await req('/api/health');if(r.ok){await r.arrayBuffer();return}}catch{}await new Promise(r=>setTimeout(r,250))}
  throw Error('Wrangler startup timeout');
@@ -71,13 +72,42 @@ try{
  assert.ok(observed,'cron persisted heartbeat result in local D1');
  for(const schedule of ['*/2 * * * *','*/3 * * * *','1-59/2 * * * *','*/10 * * * *'])expected(await req('/cdn-cgi/local/scheduled?cron='+encodeURIComponent(schedule)),200,'scheduled '+schedule);
  const after=await expected(await get('/status/smoke-page/status.json'),200,'updated public status').json();assert.equal(after.status,'operational');
+ // Subscriber lifecycle exercises the actual Worker/D1 without contacting any provider.
+ // Create subscribers only after scheduled communications have been exercised.
+ expected(await post('/status-pages/subscriptions',{...scope,id:pageId,enabled:1},cookie),303,'enable subscriptions');
+ const signup=expected(await get('/status/smoke-page/subscribe'),200,'signup form');
+ const signupHtml=await signup.text(),componentId=signupHtml.match(/name="component_([a-f0-9]{32})"/)?.[1];assert.ok(componentId);
+ expected(await post('/status/smoke-page/subscribe',{email:'reader@example.test',mode:'selected',['component_'+componentId]:1}),200,'subscribe');
+ const directoryPath='/status-pages/subscribers'+qs+'&id='+pageId;
+ const directory=expected(await get(directoryPath,cookie),200,'subscriber directory');
+ assert.equal(directory.headers.get('referrer-policy'),'strict-origin');
+ const directoryHtml=await directory.text(),subscriberId=directoryHtml.match(/action="\/status-pages\/subscriber-remove"[^>]*>[\s\S]*?name="id" value="([a-f0-9]{32})"/)?.[1];
+ assert.ok(subscriberId);assert.match(directoryHtml,/reader@example.test/);assert.match(directoryHtml,/Pending/);
+ const tokenFor=(purpose)=>subscriberId+'.'+createHmac('sha256',mailSecret).update('statuskit-v1:'+purpose+':'+subscriberId).digest('hex');
+ expected(await post('/status/smoke-page/confirm',{token:tokenFor('confirm')}),200,'confirm subscription');
+ const preference=expected(await get('/status/smoke-page/preferences?token='+tokenFor('preferences')),200,'preferences form');
+ assert.equal(preference.headers.get('referrer-policy'),'strict-origin');
+ assert.match(await preference.text(),/Selected components only/);
+ expected(await post('/status/smoke-page/preferences',{token:tokenFor('preferences'),mode:'selected'}),200,'save preferences');
+ assert.match(await (await get(directoryPath,cookie)).text(),/Page-wide only/);
+ expected(await post('/status/smoke-page/preferences',{token:tokenFor('preferences'),mode:'all'},'',{origin:'https://other.example'}),403,'preference CSRF');
+ const inviteHtml=await expected(await post('/team/invite',{...scope,email:'viewer@example.test',role:'viewer'},cookie),200,'viewer invite').text();
+ const inviteToken=inviteHtml.match(/ski_[a-f0-9]{64}/)?.[0];assert.ok(inviteToken);
+ const viewer=expected(await post('/auth/register',{email:'viewer@example.test',password,code}),303,'viewer registration').headers.get('set-cookie')?.split(';')[0];
+ expected(await post('/join',{token:inviteToken},viewer),303,'accept invitation');
+ expected(await get('/overview'+qs,viewer),200,'viewer dashboard');
+ expected(await get(directoryPath,viewer),403,'viewer directory blocked');
+ expected(await post('/status-pages/subscriber-remove',{...scope,page_id:pageId,id:subscriberId,confirm:1},viewer),403,'viewer removal blocked');
+ expected(await post('/status-pages/subscriber-remove',{...scope,page_id:pageId,id:subscriberId,confirm:1},cookie),303,'subscriber removal');
+ expected(await get('/status/smoke-page/preferences?token='+tokenFor('preferences')),400,'revoked preference token');
+ assert.doesNotMatch(await (await get(directoryPath,cookie)).text(),/reader@example.test/);
  expected(await post('/status-pages/unpublish',{...scope,id:pageId},cookie),303,'unpublish');expected(await get('/status/smoke-page/status.json'),404,'unpublished feed');
  expected(await api(key,'/monitors/'+id+'/pause','POST'),200,'pause');expected(await req('/api/heartbeat',{method:'POST',headers:{authorization:'Bearer '+heartbeat}}),401,'revoked heartbeat');
  expected(await post('/auth/logout',{},cookie),303,'logout');expected(await get('/api/workspaces',cookie),401,'revoked session');
  const login=expected(await post('/auth/login',{email:'operator@example.test',password}),303,'login');assert.ok(login.headers.get('set-cookie'));
- console.log('Runtime smoke: signup/login/logout, CSRF, workspace, REST, MCP, heartbeat cron, publication and token revocation passed.');
+ console.log('Runtime smoke: signup/login/logout, CSRF, workspace, REST, MCP, heartbeat cron, publication, subscriber lifecycle, viewer isolation and token revocation passed.');
 }catch(e){
  // Print bounded local logs only. Remove generated credentials from diagnostics.
- let clean=logs;for(const secret of [pepper,code,password])clean=clean.replaceAll(secret,'[redacted]');
+ let clean=logs;for(const secret of [pepper,code,password,mailSecret])clean=clean.replaceAll(secret,'[redacted]');
  console.error(clean);throw e;
 }finally{await stop();rmSync(dir,{recursive:true,force:true})}

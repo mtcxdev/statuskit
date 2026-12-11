@@ -85,7 +85,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(!configured(env)||!env.DB)return json({ok:false},503);
   try{
    // Check binding and expected schema columns without reading or exposing tenant records.
-   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan,slow_ms,dns_policy,mcp_policy,mcp_observed FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT github_id FROM github_links LIMIT 1)) AS ready").first();
+   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan,slow_ms,dns_policy,mcp_policy,mcp_observed FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT github_id FROM github_links LIMIT 1))+(SELECT COUNT(*) FROM (SELECT receipt_state,provider_email_id,confirmation_requested_at FROM status_mail LIMIT 1))+(SELECT COUNT(*) FROM (SELECT component_preferences,suppressed_at FROM status_subscribers LIMIT 1)) AS ready").first();
    return json({ok:true});
   }catch{return json({ok:false},503)}
  }
@@ -120,7 +120,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     return respond(subscriptionResult(true,action));
    }
    if(action==='preferences'){
-    const privacy={'referrer-policy':'no-referrer'};
+    const privacy={'referrer-policy':'strict-origin'}; // Preserve same-origin form POST Origin without exposing signed URL paths.
     if(method==='GET'){
      const token=url.searchParams.get('token')??'',view=await preferenceView(env,slug,token);
      return view?respond(preferencesForm(slug,token,view),200,'text/html; charset=utf-8',privacy):respond(subscriptionResult(false,action),400,'text/html; charset=utf-8',privacy);
@@ -392,7 +392,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    if(!canManage(project.role))return error('Forbidden',403);
    const data=await subscriberDirectory(env.DB,user.id,w,p,url.searchParams.get('id')??'',url.searchParams);
    if(!data)return error('Subscriber directory unavailable',404);
-   return respond(dashboard('subscribers',user.email,workspaces,workspace,projects,project,[],undefined,enabled(env),{directory:data}),200,'text/html; charset=utf-8',{'referrer-policy':'no-referrer'});
+   return respond(dashboard('subscribers',user.email,workspaces,workspace,projects,project,[],undefined,enabled(env),{directory:data}),200,'text/html; charset=utf-8',{'referrer-policy':'strict-origin'});
   }
   if(method==='GET'&&['/overview','/monitors','/settings','/status-pages','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly','/api/slo'].includes(path)){
    if(path==='/api/projects')return json({projects});

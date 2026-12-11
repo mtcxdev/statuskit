@@ -63,3 +63,5 @@ The historical checkpoint rows above are snapshots, not the current backlog. 9B-
 | 15 | Remaining platform depth: modern MCP OAuth, broader REST/MCP operations, config reconciliation, project-specific roles, actor-attributed audit history, data portability, objective versions. Docker/Postgres compatibility deferred unless explicitly desired; Cloudflare-native remains primary. |
 
 These proposed phases prioritize shipping and verifying the core preview before expanding the feature set indefinitely. Full upstream parity is not yet claimed. Production release requires explicit owner approval.
+
+12A fast-track: consolidated source-level responsive/accessibility fixes, subscriber form CSRF compatibility, suppressed-subscriber filtering, scope switching, readiness/schema alignment, local environment template and expanded actual-runtime smoke coverage. Browser installation caused sandbox failure; complete browser verification remains open. Remaining release work is grouped into runtime/browser/security verification, staging/capacity and release-blocking fixes rather than individual feature checkpoints.

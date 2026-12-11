@@ -7,11 +7,11 @@ export interface SubscriberDirectory {page_id:string;title:string;query:string;f
 export async function subscriberDirectory(db:Database,u:string,w:string,p:string,id:string,params:URLSearchParams):Promise<SubscriberDirectory|null>{
  if(!idValid(id))return null;
  const q=(params.get('q')??'').trim().toLowerCase().slice(0,254),filter=params.get('filter')??'all';
- if(!['all','confirmed','pending'].includes(filter))return null;
+ if(!['all','confirmed','pending','suppressed'].includes(filter))return null;
  const requested=Number(params.get('page')??1);if(!Number.isSafeInteger(requested)||requested<1||requested>10)return null;
  const page=await stmt(db,"SELECT p.title FROM status_pages p WHERE "+scope,id,p,w,u).first<{title:string}>();if(!page)return null;
- const where=scope+" AND (?='' OR instr(lower(s.email),?)>0) AND (?='all' OR (?='confirmed' AND s.confirmed_at IS NOT NULL) OR (?='pending' AND s.confirmed_at IS NULL))";
- const args=[id,p,w,u,q,q,filter,filter,filter];
+ const where=scope+" AND (?='' OR instr(lower(s.email),?)>0) AND (?='all' OR (?='confirmed' AND s.confirmed_at IS NOT NULL AND s.suppressed_at IS NULL) OR (?='pending' AND s.confirmed_at IS NULL AND s.suppressed_at IS NULL) OR (?='suppressed' AND s.suppressed_at IS NOT NULL))";
+ const args=[id,p,w,u,q,q,filter,filter,filter,filter];
  const count=await stmt(db,"SELECT COUNT(*) AS n FROM status_subscribers s JOIN status_pages p ON p.id=s.page_id WHERE "+where,...args).first<{n:number}>();
  const total=count?.n??0,current=Math.min(requested,Math.max(1,Math.ceil(total/20)));
  const items=await all<SubscriberRecord>(db,"SELECT s.id,s.email,s.created_at,s.confirmed_at,s.suppressed_at,CASE WHEN s.component_preferences IS NULL THEN 'All components' ELSE 'Selected' END AS mode,(SELECT COUNT(*) FROM json_each(s.component_preferences) j JOIN status_components c ON c.id=j.value AND c.page_id=p.id) AS selected_count FROM status_subscribers s JOIN status_pages p ON p.id=s.page_id WHERE "+where+" ORDER BY s.created_at DESC,s.id LIMIT 20 OFFSET ?",...args,(current-1)*20);

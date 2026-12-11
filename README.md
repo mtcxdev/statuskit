@@ -289,7 +289,7 @@ Mail processing records bounded diagnostic codes (accepted, rate_limited, provid
 
 ### Subscriber administration and preference recovery
 
-Status pages → Subscribers and announcements → Manage subscribers opens an owner/admin-only directory for the selected status page. Search by email substring, filter confirmed/pending subscriptions, and navigate 20 records per page. The directory intentionally displays subscriber email addresses to authorized administrators; email search terms appear in the private page URL, so operators should avoid retaining those URLs in access logs. Responses are no-store and no-referrer.
+Status pages → Subscribers and announcements → Manage subscribers opens an owner/admin-only directory for the selected status page. Search by email substring, filter confirmed, pending or suppressed subscriptions, and navigate 20 records per page. The directory intentionally displays subscriber email addresses to authorized administrators; email search terms appear in the private page URL, so operators should avoid retaining those URLs in access logs. Responses are no-store and strict-origin; referrers carry no email search terms or signed URL paths.
 
 Removing a subscriber requires explicit confirmation. Removal deletes the subscription and its queued/retained email records, invalidates signed subscriber links, and writes an audit event containing the internal subscriber ID but not the email address. It does not suppress future voluntary signup by that address. Already in-flight provider requests cannot be recalled.
 

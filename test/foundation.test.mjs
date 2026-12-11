@@ -1105,7 +1105,7 @@ test('subscriber preferences require confirmed, purpose-bound, page-scoped token
  const token=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'preferences'),confirm=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'confirm'),unsubscribe=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'unsubscribe'),pendingToken=await tokenFor(f.env.STATUS_TOKEN_SECRET,pending,'preferences');
  const path=f.p.path+'/preferences';
  for(const invalid of [confirm,unsubscribe,pendingToken,token.slice(0,-1)+(token.endsWith('a')?'b':'a')])assert.equal((await get(f.env,path+'?token='+invalid)).status,400);
- const view=await get(f.env,path+'?token='+token);assert.equal(view.status,200);assert.equal(view.headers.get('referrer-policy'),'no-referrer');assert.equal(view.headers.get('cache-control'),'no-store');
+ const view=await get(f.env,path+'?token='+token);assert.equal(view.status,200);assert.equal(view.headers.get('referrer-policy'),'strict-origin');assert.equal(view.headers.get('cache-control'),'no-store');
  const html=await view.text();assert.match(html,/Public API/);assert.ok(!html.includes('reader@example.com'));
  const stored=()=>f.db.prepare('SELECT component_preferences FROM status_subscribers WHERE id=?').get(sub).component_preferences;
  assert.equal(stored(),null);assert.equal((await post(f.env,path,{token,mode:'selected',['component_'+cid]:1},'',{origin:'https://other.test'})).status,403);
@@ -1233,7 +1233,7 @@ test('subscriber directory searches, filters and paginates without cross-page di
  d=await list({q:'READER0',filter:'confirmed'});assert.equal(d.total,10);assert.ok(d.items.every(x=>x.confirmed_at!==null));
  assert.equal((await list({filter:'pending'})).total,1);assert.equal(await list({page:'0'}),null);
  const path='/status-pages/subscribers?'+new URLSearchParams({...f.s,id:f.p.id,q:'reader22',filter:'pending'});
- const view=await get(f.env,path,f.c);assert.equal(view.status,200);assert.equal(view.headers.get('referrer-policy'),'no-referrer');assert.equal(view.headers.get('cache-control'),'no-store');
+ const view=await get(f.env,path,f.c);assert.equal(view.status,200);assert.equal(view.headers.get('referrer-policy'),'strict-origin');assert.equal(view.headers.get('cache-control'),'no-store');
  const html=await view.text();assert.match(html,/reader22@example.com/);assert.ok(!html.includes('reader00@example.com'));assert.ok(!html.includes(f.env.STATUS_TOKEN_SECRET));
  const outsider=await register(f.env,'outsider@example.test','192.0.2.19'),other=await workspace(f.env,outsider);
  assert.equal((await get(f.env,'/status-pages/subscribers?'+new URLSearchParams({...other,id:f.p.id}),outsider)).status,404);
@@ -1450,4 +1450,18 @@ test('suppressed pending signup stays blocked until explicit subscriber removal'
  await mailTick(env,f.fetcher,now);await subscribe(env,f.p.slug,old.email,now);await resendConfirmation(env,f.p.slug,old.email,now);
  assert.equal(f.db.prepare('SELECT id FROM status_subscribers').get().id,old.id);
  assert.equal(f.jobs.length,1);
+});
+
+
+test('subscriber directory isolates suppressed records from active confirmed and pending filters',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const confirmed=f.subscriber('active@example.com',true),suppressed=f.subscriber('suppressed@example.com',true),pending=f.subscriber('pending@example.com',false);
+ f.db.prepare("UPDATE status_subscribers SET suppressed_at=?,suppression_reason='complained' WHERE id=?").run(Date.now(),suppressed);
+ const {subscriberDirectory}=await import('../src/subscriber-admin.ts'),u=f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by;
+ const list=filter=>subscriberDirectory(f.env.DB,u,f.s.w,f.s.p,f.p.id,new URLSearchParams({filter}));
+ assert.deepEqual((await list('confirmed')).items.map(x=>x.id),[confirmed]);
+ assert.deepEqual((await list('pending')).items.map(x=>x.id),[pending]);
+ assert.deepEqual((await list('suppressed')).items.map(x=>x.id),[suppressed]);
+ const view=await(await get(f.env,'/status-pages/subscribers?'+new URLSearchParams({...f.s,id:f.p.id,filter:'suppressed'}),f.c)).text();
+ assert.match(view,/Suppressed/);assert.match(view,/action="\/status-pages"/);assert.match(view,/id="main-content"/);assert.match(view,/Skip to content/);
 });

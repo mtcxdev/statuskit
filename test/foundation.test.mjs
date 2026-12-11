@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -946,4 +946,91 @@ test('published page expands recurrence and exposes neither series metadata nor 
  assert.ok(!JSON.stringify(data).includes('private reason'));
  const ics=await (await get(env,'/status/recurrence-demo/maintenance.ics')).text();
  assert.equal((ics.match(/BEGIN:VEVENT/g)??[]).length,3);
+});
+
+async function incidentMailFixture(){
+ const {env,db}=fixture(mailSettings),c=await register(env),s=await workspace(env,c),p=await livePage(env,db,c,s);
+ const policy=enabled=>post(env,'/status-pages/incident-mail',{...s,id:p.id,enabled},c);
+ const auto=auto_incidents=>post(env,'/status-pages/edit',{...s,id:p.id,slug:p.slug,title:'Public service',auto_incidents},c);
+ const subscriptions=enabled=>post(env,'/status-pages/subscriptions',{...s,id:p.id,enabled},c);
+ const subscriber=(email,confirmed)=>{
+  const id=crypto.randomUUID().replaceAll('-',''),at=Date.now()-100;
+  db.prepare('INSERT INTO status_subscribers(id,page_id,email,created_at,confirmed_at) VALUES (?,?,?,?,?)').run(id,p.id,email,at,confirmed?at:null);
+  db.prepare("UPDATE status_mail SET state='sent' WHERE subscriber_id=? AND kind='confirm'").run(id);return id;
+ };
+ const opening=(id,at=Date.now())=>db.prepare('INSERT INTO incidents(id,monitor_id,opened_at,reason) VALUES (?,?,?,?)').run(id,p.m,at,'private failure token');
+ const recovery=(id,at=Date.now())=>db.prepare('UPDATE incidents SET resolved_at=? WHERE id=?').run(at,id);
+ const jobs=[],fetcher=async(u,i)=>{assert.equal(u,'https://api.resend.com/emails');jobs.push(JSON.parse(i.body));return Response.json({id:'test'})};
+ return {env,db,c,s,p,policy,auto,subscriptions,subscriber,opening,recovery,jobs,fetcher};
+}
+test('automatic incident email is explicit opt-in and never backfills historical incidents',async()=>{
+ const f=await incidentMailFixture();
+ assert.equal((await f.policy(1)).status,409);
+ await f.auto(1);await f.subscriptions(1);
+ f.subscriber('confirmed@example.com',true);
+ f.opening('pre-opt-in');assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_incident_events').get().n,0);
+ assert.equal((await f.policy(1)).status,303);
+ f.recovery('pre-opt-in');assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_incident_events').get().n,0);
+ assert.equal((await f.policy(0)).status,303);
+ f.opening('disabled');f.recovery('disabled');
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
+});
+test('automatic opening and recovery notify only previously confirmed subscribers and hide private details',async()=>{
+ const f=await incidentMailFixture();
+ await f.auto(1);await f.subscriptions(1);await f.policy(1);
+ f.subscriber('confirmed@example.com',true);f.subscriber('pending@example.com',false);
+ const at=Date.now();f.opening('live-incident',at);
+ const late=f.subscriber('late@example.com',true);
+ f.db.prepare('UPDATE status_subscribers SET confirmed_at=? WHERE id=?').run(at+1,late);
+ f.recovery('live-incident',at+1);
+ const {fanoutIncidentMail}=await import('../src/status-communications.ts');
+ await fanoutIncidentMail(f.env.DB,at+2);await fanoutIncidentMail(f.env.DB,at+2);await fanoutIncidentMail(f.env.DB,at+2);
+ const rows=f.db.prepare("SELECT x.title,s.email FROM status_mail q JOIN public_updates x ON x.id=q.update_id JOIN status_subscribers s ON s.id=q.subscriber_id ORDER BY x.created_at").all();
+ assert.deepEqual(rows.map(x=>[x.title,x.email]),[['Public API disruption','confirmed@example.com'],['Public API recovered','confirmed@example.com']]);
+ await mailTick(f.env,f.fetcher,at+3);assert.equal(f.jobs.length,1);assert.match(f.jobs[0].subject,/disruption/);
+ await mailTick(f.env,f.fetcher,at+4);assert.equal(f.jobs.length,2);assert.match(f.jobs[1].subject,/recovered/);
+ for(const job of f.jobs){assert.deepEqual(job.to,['confirmed@example.com']);assert.match(job.text,/Unsubscribe:/);assert.ok(!JSON.stringify(job).includes('private failure token'))}
+ const data=await(await get(f.env,f.p.path+'/status.json')).json();assert.equal(data.updates.length,0);assert.equal(data.incidents.length,1);
+});
+test('automatic mail revocation clears queued payloads and prevents republishing old work',async()=>{
+ const f=await incidentMailFixture();
+ await f.auto(1);await f.subscriptions(1);await f.policy(1);f.subscriber('reader@example.com',true);
+ f.opening('first');const {fanoutIncidentMail}=await import('../src/status-communications.ts');
+ await fanoutIncidentMail(f.env.DB);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM public_updates WHERE automatic=1').get().n,1);
+ await f.subscriptions(0);await f.subscriptions(1);f.recovery('first');
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_incident_events').get().n,0);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM public_updates WHERE automatic=1').get().n,0);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
+ f.opening('second');await post(f.env,'/status-pages/unpublish',{...f.s,id:f.p.id},f.c);
+ await post(f.env,'/status-pages/publish',{...f.s,id:f.p.id},f.c);f.recovery('second');
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_incident_events').get().n,0);
+});
+test('automatic mail respects component removal, unsubscribe and expiry',async()=>{
+ const f=await incidentMailFixture();
+ await f.auto(1);await f.subscriptions(1);await f.policy(1);
+ const sub=f.subscriber('reader@example.com',true);f.opening('removed');
+ const {fanoutIncidentMail}=await import('../src/status-communications.ts');
+ await fanoutIncidentMail(f.env.DB);
+ const token=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'unsubscribe');
+ assert.equal((await post(f.env,f.p.path+'/unsubscribe',{token})).status,200);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
+ const cid=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id;
+ assert.equal((await post(f.env,'/status-pages/component-remove',{...f.s,id:cid},f.c)).status,303);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_incident_events').get().n,0);
+ f.recovery('removed');
+ await post(f.env,'/status-pages/component-add',{...f.s,id:f.p.id,monitor_id:f.p.m,name:'Public API'},f.c);
+ f.subscriber('new@example.com',true);f.opening('expired');
+ await fanoutIncidentMail(f.env.DB,Date.now()+86400001);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_incident_events').get().n,0);
+});
+test('incident mail policy is scoped to page administrator and automatic fanout does not consume manual announcement quota',async()=>{
+ const f=await incidentMailFixture();await f.auto(1);await f.subscriptions(1);
+ const outsider=await register(f.env,'outsider@example.test','192.0.2.3'),other=await workspace(f.env,outsider);
+ assert.equal((await post(f.env,'/status-pages/incident-mail',{...other,id:f.p.id,enabled:1},outsider)).status,409);
+ assert.equal((await post({...f.env,STATUS_MAIL_KEY:''},'/status-pages/incident-mail',{...f.s,id:f.p.id,enabled:1},f.c)).status,409);
+ await f.policy(1);f.subscriber('reader@example.com',true);f.opening('automatic');
+ const {fanoutIncidentMail}=await import('../src/status-communications.ts');await fanoutIncidentMail(f.env.DB);
+ assert.equal((await post(f.env,'/status-pages/update',{...f.s,id:f.p.id,title:'Manual',body:'Public details',phase:'investigating'},f.c)).status,303);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM public_updates').get().n,2);
+ const data=await(await get(f.env,f.p.path+'/status.json')).json();assert.equal(data.updates.length,1);assert.equal(data.updates[0].title,'Manual');
 });

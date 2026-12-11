@@ -15,7 +15,7 @@ import {advanced,savePlan,saveSlo,saveSlow,sloReport} from './advanced.ts';
 import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
 import {apiKeyPage} from './ui.ts';
-import {domainMap,mailConfig,subscribe,tokenAction,subscriptionPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
+import {domainMap,mailConfig,subscribe,tokenAction,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
 import {subscriptionForm,subscriptionResult} from './status-ui.ts';
 import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
 import {builder,renderStatus,feed,badge,publicCss} from './status-ui.ts';
@@ -306,6 +306,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(action==='create')ok=await createPage(env.DB,user.id,w,p,b);
     else if(idValid(id)){
      if(action==='subscriptions'&&(b.enabled==='0'||b.enabled==='1'||b.enabled===0||b.enabled===1))ok=await subscriptionPolicy(env,user.id,w,p,id,String(b.enabled)==='1');
+     else if(action==='incident-mail'&&(b.enabled==='0'||b.enabled==='1'||b.enabled===0||b.enabled===1))ok=await incidentMailPolicy(env,user.id,w,p,id,String(b.enabled)==='1');
      else if(action==='update')ok=await postUpdate(env.DB,user.id,w,p,id,b);
      else if(action==='edit')ok=await editPage(env.DB,user.id,w,p,id,b);
      else if(action==='publish'||action==='unpublish')ok=await publishPage(env.DB,user.id,w,p,id,action==='publish');

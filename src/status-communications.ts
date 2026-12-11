@@ -37,19 +37,43 @@ export async function subscriptionPolicy(env:Env,u:string,w:string,p:string,id:s
  if(on&&!mailConfig(env))return false;
  return !!await stmt(env.DB,"UPDATE status_pages SET subscriptions=? WHERE id=? AND "+scope+" RETURNING id",on?1:0,id,p,w,w,u).first();
 }
+export async function incidentMailPolicy(env:Env,u:string,w:string,p:string,id:string,on:boolean){
+ if(on&&!mailConfig(env))return false;
+ return !!await stmt(env.DB,"UPDATE status_pages SET incident_mail=? WHERE id=? AND "+scope+" AND (?=0 OR (subscriptions=1 AND auto_incidents=1 AND published_at IS NOT NULL)) RETURNING id",on?1:0,id,p,w,w,u,on?1:0).first();
+}
+// Capture is a small transactional trigger; fanout is performed separately
+// and bounded to one page/event per communications tick (at most 200 subscribers).
+export async function fanoutIncidentMail(db:Database,now=Date.now()){
+ const cutoff=now-86400000;
+ await run(db,"DELETE FROM status_incident_events WHERE id IN (SELECT e.id FROM status_incident_events e JOIN incidents i ON i.id=e.incident_id WHERE (e.processed=0 AND e.created_at<=?) OR (i.resolved_at IS NOT NULL AND i.resolved_at<?) LIMIT 50)",cutoff,now-30*86400000);
+ const row=await stmt(db,"SELECT e.id FROM status_incident_events e WHERE e.processed=0 AND e.created_at>? AND e.created_at<=? AND (SELECT COUNT(*) FROM status_mail q JOIN status_incident_events a ON a.id=q.update_id WHERE a.page_id=e.page_id AND q.state IN ('pending','sending'))<=200 ORDER BY e.created_at,CASE e.kind WHEN 'opened' THEN 0 ELSE 1 END,e.id LIMIT 1",cutoff,now).first<{id:string}>();
+ if(!row)return 0;
+ const id=row.id;
+ // All three operations are atomic. Only public component names and generic
+ // copy enter the mail payload; automatic rows are hidden from manual updates.
+ const guard="e.id=? AND e.processed=0 AND e.created_at>? AND e.created_at<=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND p.auto_incidents=1 AND p.incident_mail=1 AND c.page_id=p.id AND c.monitor_id=i.monitor_id AND n.project_id=p.project_id AND i.opened_at>=MAX(p.published_at,c.added_at) AND (e.kind='opened' OR EXISTS(SELECT 1 FROM status_incident_events o WHERE o.page_id=e.page_id AND o.incident_id=e.incident_id AND o.kind='opened' AND o.processed=1))";
+ const result=await db.batch([
+  stmt(db,"INSERT INTO public_updates(id,page_id,title,body,phase,created_at,automatic) SELECT e.id,p.id,c.name||CASE e.kind WHEN 'opened' THEN ' disruption' ELSE ' recovered' END,CASE e.kind WHEN 'opened' THEN 'A service disruption has been detected. See the status page for current information.' ELSE 'Monitoring has detected recovery. See the status page for current information.' END,CASE e.kind WHEN 'opened' THEN 'investigating' ELSE 'resolved' END,e.created_at,1 FROM status_incident_events e JOIN status_pages p ON p.id=e.page_id JOIN status_components c ON c.id=e.component_id JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" ON CONFLICT(id) DO NOTHING",id,cutoff,now),
+  stmt(db,"INSERT INTO status_mail(id,subscriber_id,update_id,kind,due_at) SELECT lower(hex(randomblob(16))),s.id,e.id,'update',? FROM status_incident_events e JOIN public_updates x ON x.id=e.id AND x.automatic=1 JOIN incidents i ON i.id=e.incident_id JOIN status_subscribers s ON s.page_id=e.page_id WHERE e.id=? AND e.processed=0 AND s.confirmed_at IS NOT NULL AND s.confirmed_at<=i.opened_at ON CONFLICT DO NOTHING",now,id),
+  stmt(db,"UPDATE status_incident_events SET processed=1 WHERE id=? AND processed=0 AND EXISTS(SELECT 1 FROM public_updates WHERE id=? AND automatic=1)",id,id),
+  stmt(db,"DELETE FROM status_incident_events WHERE id=? AND processed=0",id)
+ ]);
+ if(result.some(x=>!x.success))throw Error('Incident mail fanout failed');
+ return result[2].meta?.changes??0;
+}
 export async function postUpdate(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>,now=Date.now()){
  const title=message(b.title,100),body=message(b.body,1000),phase=b.phase;
  if(!title||!body||typeof phase!=='string'||!['investigating','identified','monitoring','resolved'].includes(phase))return false;
  const uid=random();
  // Limit public mail fanout to one update per page per five minutes.
  const r=await db.batch([
- stmt(db,"INSERT INTO public_updates(id,page_id,title,body,phase,created_at) SELECT ?,id,?,?,?,? FROM status_pages WHERE id=? AND published_at IS NOT NULL AND "+scope+" AND (SELECT COUNT(*) FROM public_updates WHERE page_id=status_pages.id)<500 AND NOT EXISTS(SELECT 1 FROM public_updates WHERE page_id=status_pages.id AND created_at>?)",uid,title,body,phase,now,id,p,w,w,u,now-300000),
+ stmt(db,"INSERT INTO public_updates(id,page_id,title,body,phase,created_at) SELECT ?,id,?,?,?,? FROM status_pages WHERE id=? AND published_at IS NOT NULL AND "+scope+" AND (SELECT COUNT(*) FROM public_updates WHERE page_id=status_pages.id AND automatic=0)<500 AND NOT EXISTS(SELECT 1 FROM public_updates WHERE page_id=status_pages.id AND automatic=0 AND created_at>?)",uid,title,body,phase,now,id,p,w,w,u,now-300000),
  stmt(db,"INSERT INTO status_mail(id,subscriber_id,update_id,kind,due_at) SELECT lower(hex(randomblob(16))),s.id,x.id,'update',? FROM public_updates x JOIN status_pages p ON p.id=x.page_id JOIN status_subscribers s ON s.page_id=p.id WHERE x.id=? AND p.subscriptions=1 AND s.confirmed_at IS NOT NULL",now,uid)
  ]);
  return r.every(x=>x.success)&&!!r[0].meta?.changes;
 }
 export function updates(db:Database,slug:string){
- return all<Update>(db,"SELECT x.title,x.body,x.phase,x.created_at FROM public_updates x JOIN status_pages p ON p.id=x.page_id WHERE p.slug=? AND p.published_at IS NOT NULL AND x.created_at>=p.published_at ORDER BY x.created_at DESC LIMIT 100",slug);
+ return all<Update>(db,"SELECT x.title,x.body,x.phase,x.created_at FROM public_updates x JOIN status_pages p ON p.id=x.page_id WHERE p.slug=? AND p.published_at IS NOT NULL AND x.automatic=0 AND x.created_at>=p.published_at ORDER BY x.created_at DESC LIMIT 100",slug);
 }
 export function subscriberStats(db:Database,u:string,w:string,p:string){
  return all<{page_id:string;confirmed:number;pending:number}>(db,"SELECT s.id AS page_id,COUNT(CASE WHEN b.confirmed_at IS NOT NULL THEN 1 END) AS confirmed,COUNT(CASE WHEN b.id IS NOT NULL AND b.confirmed_at IS NULL THEN 1 END) AS pending FROM status_pages s JOIN projects p ON p.id=s.project_id LEFT JOIN status_subscribers b ON b.page_id=s.id WHERE p.id=? AND p.workspace_id=? AND "+admin+" GROUP BY s.id",p,w,w,u);
@@ -60,11 +84,13 @@ export async function mailTick(env:Env,fetcher:typeof fetch=fetch,now=Date.now()
  await run(env.DB,"DELETE FROM status_mail_limits WHERE id IN (SELECT id FROM status_mail_limits WHERE created_at<? LIMIT 100)",now-86400000);
  await run(env.DB,"DELETE FROM status_mail WHERE id IN (SELECT id FROM status_mail WHERE state IN ('sent','failed') AND due_at<? LIMIT 100)",now-30*86400000);
  const cfg=mailConfig(env);if(!cfg)return 0;
+ await run(env.DB,"UPDATE status_mail SET state='failed',lease=NULL,lease_until=NULL WHERE id IN (SELECT q.id FROM status_mail q JOIN status_incident_events e ON e.id=q.update_id WHERE q.state IN ('pending','sending') AND e.created_at<=? AND (q.state='pending' OR q.lease_until<=?) LIMIT 100)",now-86400000,now);
+ await fanoutIncidentMail(env.DB,now);
  await run(env.DB,"UPDATE status_mail SET state='failed',lease=NULL,lease_until=NULL WHERE id IN (SELECT id FROM status_mail WHERE state='sending' AND lease_until<=? AND attempts>=5 LIMIT 100)",now);
  const lease=random();
- const jobs=await all<Job>(env.DB,"UPDATE status_mail SET state='sending',attempts=attempts+1,lease=?,lease_until=? WHERE id IN (SELECT id FROM status_mail WHERE attempts<5 AND due_at<=? AND (state='pending' OR (state='sending' AND lease_until<=?)) ORDER BY due_at,id LIMIT 4) RETURNING id,subscriber_id,kind,update_id,attempts,lease",lease,now+60000,now,now);
+ const jobs=await all<Job>(env.DB,"UPDATE status_mail SET state='sending',attempts=attempts+1,lease=?,lease_until=? WHERE id IN (SELECT id FROM status_mail WHERE attempts<5 AND due_at<=? AND (state='pending' OR (state='sending' AND lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM status_incident_events r JOIN status_incident_events o ON o.page_id=r.page_id AND o.incident_id=r.incident_id AND o.kind='opened' JOIN status_mail prior ON prior.update_id=o.id AND prior.subscriber_id=status_mail.subscriber_id WHERE r.id=status_mail.update_id AND r.kind='resolved' AND prior.state IN ('pending','sending')) ORDER BY due_at,id LIMIT 4) RETURNING id,subscriber_id,kind,update_id,attempts,lease",lease,now+60000,now,now);
  await Promise.all(jobs.map(async j=>{
-  const row=await stmt(env.DB,"SELECT s.email,s.confirmed_at,s.created_at,p.slug,p.title,x.title AS update_title,x.body,x.phase FROM status_mail q JOIN status_subscribers s ON s.id=q.subscriber_id JOIN status_pages p ON p.id=s.page_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=p.id WHERE q.id=? AND q.lease=? AND q.lease_until>? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND ((q.kind='confirm' AND s.confirmed_at IS NULL AND s.created_at>?) OR (q.kind='update' AND s.confirmed_at IS NOT NULL AND x.created_at>=p.published_at AND x.created_at>=s.confirmed_at))",j.id,j.lease,Date.now(),Date.now()-86400000).first<{email:string;slug:string;title:string;update_title:string;body:string;phase:string}>();
+  const row=await stmt(env.DB,"SELECT s.email,s.confirmed_at,s.created_at,p.slug,p.title,x.title AS update_title,x.body,x.phase FROM status_mail q JOIN status_subscribers s ON s.id=q.subscriber_id JOIN status_pages p ON p.id=s.page_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=p.id WHERE q.id=? AND q.lease=? AND q.lease_until>? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND ((q.kind='confirm' AND s.confirmed_at IS NULL AND s.created_at>?) OR (q.kind='update' AND s.confirmed_at IS NOT NULL AND x.created_at>=p.published_at AND x.created_at>=s.confirmed_at AND (x.automatic=0 OR (p.auto_incidents=1 AND p.incident_mail=1 AND x.created_at>? AND EXISTS(SELECT 1 FROM status_incident_events e JOIN status_components c ON c.id=e.component_id WHERE e.id=x.id AND e.page_id=p.id AND c.page_id=p.id)))))",j.id,j.lease,Date.now(),Date.now()-86400000,Date.now()-86400000).first<{email:string;slug:string;title:string;update_title:string;body:string;phase:string}>();
   let state='failed';
   if(row){
    const home=cfg.origin+'/status/'+row.slug;

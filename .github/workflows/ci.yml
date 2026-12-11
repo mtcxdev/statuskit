@@ -17,9 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: npm install --no-audit --no-fund
-      - name: Capture generated dependency lock for review
-        run: node -e 'const s=JSON.stringify(JSON.parse(require("fs").readFileSync("package-lock.json","utf8"))); for(let i=0;i<s.length;i+=1800)console.log("STATUSKIT_LOCK_"+i+"="+s.slice(i,i+1800))'
+      - run: npm ci --no-audit --no-fund
+      - name: Audit locked dependencies
+        run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm test
       - name: Validate Worker bundle (no deployment)

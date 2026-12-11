@@ -4,8 +4,10 @@ This branch is a gated self-hosted preview, not an unrestricted hosted monitorin
 
 ## Required checks
 - [x] Hosted CI: dependency install, strict TypeScript, source suite, Wrangler dry-run bundle and disposable local D1 migrations all green at `13ca2dd`. [Run 48756349758](https://github.com/mtcxdev/statuskit/actions/runs/48756349758).
-- [ ] Generate and review package-lock.json from a trusted npm installation; use npm ci for reproducible CI thereafter. Audit dependencies and review Wrangler versions. No permanent browser screenshot suite or artifact upload is required.
-- [ ] Start Wrangler locally against freshly migrated D1; exercise signup/login/logout, workspace roles, monitor drafts and heartbeat, REST, MCP, public publishing, subscriber actions and cron. Test migration upgrade with a backed-up populated database.
+- [x] Generate and review package-lock.json from hosted npm installation; CI uses npm ci. Registry and integrity metadata validated. Dependency audit is a separate CI gate.
+- [ ] Verify locked dependency CI and audit result. No permanent browser screenshot suite or artifact upload is required.
+- [x] Actual local Wrangler HTTP/cron smoke at e13df39 ([CI run 48757314222](https://github.com/mtcxdev/statuskit/actions/runs/48757314222)): signup/login/logout, CSRF, workspace creation, REST, MCP initialize, heartbeat scheduling and persistence, publication/unpublication and credential revocation.
+- [ ] Expand actual-runtime verification to workspace role changes, subscriber actions, other cron groups and populated database upgrade. Source tests already cover these features with simulated bindings.
 - [ ] Test browser layout at desktop, tablet and mobile widths, themes, keyboard navigation, overflow, PWA installation and notification permissions. Use temporary screenshots.
 - [ ] Run production-like CPU/subrequest/SQL-read/write benchmarks under the intended Cloudflare plan. Four due checks per minute is an initial bound, not a capacity guarantee. Regional probes and multiple queues increase request counts. Measure queue lag and missed check coverage; do not claim uptime for unmeasured intervals.
 - [ ] Independently review SSRF, DNS rebinding, cross-tenant permissions, revocation, CSRF, rate limits and public data redaction. Exact operator allowlists are not public DNS/IP pinning. Never enable unrestricted tenant-defined targets. Use owned, reviewed endpoints, dedicated trusted probe deployment and egress controls. Review public and console host isolation after DNS changes.
@@ -18,7 +20,7 @@ This branch is a gated self-hosted preview, not an unrestricted hosted monitorin
 Use Node 24 and npm. On the review branch:
 
 ```sh
-npm install --no-audit --no-fund
+npm ci --no-audit --no-fund
 npm run typecheck
 npm test
 npx wrangler deploy --dry-run --outdir /tmp/statuskit-bundle
@@ -40,4 +42,4 @@ Remaining issues are tracked as release gates, not represented as completed.
 ## 8B changes
 
 - Split cron processing into independent scheduled groups; review the new delivery cadence and verify production limits independently.
-- Added local Wrangler HTTP/cron smoke test using temporary D1 state, generated credentials and loopback only. CI result must be checked before marking this gate complete.
+- Added local Wrangler HTTP/cron smoke test using temporary D1 state, generated credentials and loopback only. CI passed the local request and cron smoke on e13df39.

@@ -34,3 +34,5 @@
 - Checkpoint 7C: bounded JSON Schema assertions, network-only PWA and session-scoped generic Web Push signals.
 
 - Checkpoint 8A: fix reported TypeScript form error, fail closed on malformed status-domain maps, handle expired push registrations, add migration integrity tests and local D1/bundle CI gates.
+
+- Checkpoint 8B: isolate cron workloads, actual local Wrangler request and heartbeat cron smoke, reproducible dependency lock and dependency audit gate.

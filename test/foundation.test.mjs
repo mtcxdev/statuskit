@@ -1465,3 +1465,24 @@ test('subscriber directory isolates suppressed records from active confirmed and
  const view=await(await get(f.env,'/status-pages/subscribers?'+new URLSearchParams({...f.s,id:f.p.id,filter:'suppressed'}),f.c)).text();
  assert.match(view,/Suppressed/);assert.match(view,/action="\/status-pages"/);assert.match(view,/id="main-content"/);assert.match(view,/Skip to content/);
 });
+
+test('lightweight status representations avoid unrelated queries and retain public behavior',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const statements=[],DB={...f.env.DB,prepare(sql){statements.push(sql);return f.env.DB.prepare(sql)}},env={...f.env,DB};
+ for(const [suffix,avoid] of [['/badge.svg',['check_hourly','FROM incidents','FROM maintenance_windows','FROM public_updates']],['/rss.xml',['check_hourly','MAX(checked_at)','FROM maintenance_windows']],['/atom.xml',['check_hourly','MAX(checked_at)','FROM maintenance_windows']],['/maintenance.ics',['check_hourly','MAX(checked_at)','FROM public_updates']]]){
+  statements.length=0;const r=await get(env,f.p.path+suffix);assert.equal(r.status,200,suffix);assert.ok((await r.text()).length>0);
+  // The badge's active-maintenance predicate legitimately reads maintenance windows.
+  for(const text of avoid.filter(x=>!(suffix==='/badge.svg'&&x==='FROM maintenance_windows')))assert.ok(!statements.some(s=>s.includes(text)),suffix+' unexpectedly reads '+text);
+ }
+ statements.length=0;const data=await(await get(env,f.p.path+'/status.json')).json();
+ assert.equal(data.components[0].history.length,90);assert.ok(statements.some(s=>s.includes('check_hourly')));
+ statements.length=0;assert.equal((await post(env,f.p.path+'/badge.svg',{})).status,404);assert.equal(statements.length,0);
+});
+test('canonical host isolation rejects overlap and incompatible status mail links',async()=>{
+ const {env}=fixture({CONSOLE_ORIGIN:url,STATUS_DOMAINS:JSON.stringify({'statuskit.test':'public-page'})});
+ assert.equal((await get(env,'/login')).status,503);
+ const {mailConfig}=await import('../src/status-communications.ts');
+ assert.equal(mailConfig({...mailSettings,CONSOLE_ORIGIN:'https://other.example.com'}),null);
+ assert.equal(mailConfig({...mailSettings,STATUS_DOMAINS:JSON.stringify({'statuskit.test':'public-page'})}),null);
+ assert.ok(mailConfig({...mailSettings,CONSOLE_ORIGIN:url,STATUS_DOMAINS:JSON.stringify({'status.example.com':'public-page'})}));
+});

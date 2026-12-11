@@ -41,3 +41,11 @@ test('optional status receipt setup requires secret and keeps signing key out of
  const secret='whsec_'+Buffer.alloc(32,7).toString('base64'),out=deploymentConfig({...v,STATUS_WEBHOOK_SECRET:secret});
  assert.equal(out.secrets.STATUS_WEBHOOK_SECRET,secret);assert.equal(out.config.vars.STATUS_WEBHOOK_SECRET,undefined);
 });
+test('deployment rejects invalid public mappings and incompatible subscription link origins',()=>{
+ const v={...baseConfig.vars,WORKER_NAME:'statuskit',D1_DATABASE_NAME:'statuskit',D1_DATABASE_ID:'12345678-1234-1234-1234-123456789abc',AUTH_PEPPER:'a'.repeat(64),SIGNUP_CODE:'b'.repeat(32),CONSOLE_ORIGIN:'https://console.example.com'};
+ for(const invalid of ['[]','null','{"UPPER.example.com":"public-page"}','{"status.example.com":"a"}'])assert.throws(()=>deploymentConfig({...v,STATUS_DOMAINS:invalid}),/domain mapping/);
+ const mail={...v,STATUS_ORIGIN:'https://console.example.com',STATUS_MAIL_FROM:'ops@example.com',STATUS_MAIL_KEY:'re_test_key_not_real',STATUS_TOKEN_SECRET:'c'.repeat(64)};
+ assert.ok(deploymentConfig(mail));assert.throws(()=>deploymentConfig({...mail,STATUS_ORIGIN:'https://status.example.com'}),/canonical console origin/);
+ assert.throws(()=>deploymentConfig({...mail,CONSOLE_ORIGIN:'',STATUS_ORIGIN:'https://status.example.com',STATUS_DOMAINS:'{"status.example.com":"public-page"}'}),/canonical console origin/);
+ assert.throws(()=>deploymentConfig({...mail,STATUS_MAIL_KEY:''}),/valid sender/);
+});

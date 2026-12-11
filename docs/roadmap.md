@@ -65,3 +65,5 @@ The historical checkpoint rows above are snapshots, not the current backlog. 9B-
 These proposed phases prioritize shipping and verifying the core preview before expanding the feature set indefinitely. Full upstream parity is not yet claimed. Production release requires explicit owner approval.
 
 12A fast-track: consolidated source-level responsive/accessibility fixes, subscriber form CSRF compatibility, suppressed-subscriber filtering, scope switching, readiness/schema alignment, local environment template and expanded actual-runtime smoke coverage. Browser installation caused sandbox failure; complete browser verification remains open. Remaining release work is grouped into runtime/browser/security verification, staging/capacity and release-blocking fixes rather than individual feature checkpoints.
+
+12B initial combined review: lightweight public representations, canonical-host/setup validation, source regression tests and synthetic SQLite query-path benchmark; temporary hosted Chromium audit pending. Full Cloudflare staging, browser findings and release blockers remain tracked in release-checklist.md. Optional feature expansion remains deferred.

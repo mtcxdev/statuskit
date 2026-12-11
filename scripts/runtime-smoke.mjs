@@ -98,6 +98,7 @@ try{
  expected(await get('/overview'+qs,viewer),200,'viewer dashboard');
  expected(await get(directoryPath,viewer),403,'viewer directory blocked');
  expected(await post('/status-pages/subscriber-remove',{...scope,page_id:pageId,id:subscriberId,confirm:1},viewer),403,'viewer removal blocked');
+ if(process.env.STATUSKIT_PLAYWRIGHT){const {browserAudit}=await import('./browser-audit-temporary.mjs');await browserAudit({origin,password,qs,id,directoryPath,preferencePath:'/status/smoke-page/preferences?token='+tokenFor('preferences')});}
  expected(await post('/status-pages/subscriber-remove',{...scope,page_id:pageId,id:subscriberId,confirm:1},cookie),303,'subscriber removal');
  expected(await get('/status/smoke-page/preferences?token='+tokenFor('preferences')),400,'revoked preference token');
  assert.doesNotMatch(await (await get(directoryPath,cookie)).text(),/reader@example.test/);

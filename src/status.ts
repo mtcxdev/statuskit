@@ -61,7 +61,8 @@ export function aggregate(states:PublicState[]):PublicState{
 }
 interface StateRow {id:string;name:string;group_name:string;state:string;interval_seconds:number;last:number|null;maintenance:number}
 interface DayRow {id:string;day:number;up:number;down:number;unknown:number}
-export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<PublicPage|null>{
+export type PublicReadMode='full'|'badge'|'feed'|'calendar';
+export async function publicPage(env:Env,slug:string,now=Date.now(),mode:PublicReadMode='full'):Promise<PublicPage|null>{
  if(!slugOf(slug))return null;
  const page=await stmt(env.DB,"SELECT id,slug,title,description,theme,layout,accent,published_at,auto_incidents,subscriptions,incident_mail FROM status_pages WHERE slug=? AND published_at IS NOT NULL",slug).first<StatusPage>();
  if(!page||page.published_at===null)return null;
@@ -70,17 +71,19 @@ export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<Pub
  const base=" FROM status_components c JOIN status_pages s ON s.id=c.page_id JOIN monitors n ON n.id=c.monitor_id AND n.project_id=s.project_id ";
  const guard=" s.id=? AND s.published_at IS NOT NULL ";
  const start=Math.floor(now/86400000)*86400000-89*86400000;
- const rows=await all<StateRow>(env.DB,"SELECT c.id,c.name,c.group_name,n.state,n.interval_seconds,(SELECT MAX(checked_at) FROM check_results WHERE monitor_id=n.id) AS last,"+activeMaintenance("n.id","?")+" AS maintenance"+base+"WHERE"+guard+"ORDER BY c.position,c.id LIMIT 50",now,page.id);
- const days=await all<DayRow>(env.DB,"SELECT c.id,CAST(h.hour/86400000 AS INTEGER)*86400000 AS day,SUM(h.up_count) AS up,SUM(h.down_count) AS down,SUM(h.unknown_count) AS unknown"+base+"JOIN check_hourly h ON h.monitor_id=n.id WHERE"+guard+"AND h.hour>=? AND h.hour<=? GROUP BY c.id,day ORDER BY day",page.id,start,now);
- const incidents=page.auto_incidents?await all<PublicIncident>(env.DB,"SELECT c.name AS component,i.opened_at,i.resolved_at"+base+"JOIN incidents i ON i.monitor_id=n.id WHERE"+guard+"AND s.auto_incidents=1 AND i.opened_at>=MAX(c.added_at,s.published_at,?) ORDER BY i.opened_at DESC LIMIT 100",page.id,start):[];
- const series=await all<WindowSeries & {component:string}>(env.DB,"SELECT c.name AS component,mw.starts_at,mw.ends_at,mw.repeat_days,mw.repeat_until"+base+"JOIN maintenance_windows mw ON mw.monitor_id=n.id WHERE"+guard+"AND COALESCE(mw.repeat_until,mw.ends_at)>? AND mw.starts_at<=? ORDER BY mw.starts_at LIMIT 1000",page.id,now,now+30*86400000);
+ const rows=mode==='full'||mode==='badge'?await all<StateRow>(env.DB,"SELECT c.id,c.name,c.group_name,n.state,n.interval_seconds,(SELECT MAX(checked_at) FROM check_results WHERE monitor_id=n.id) AS last,"+activeMaintenance("n.id","?")+" AS maintenance"+base+"WHERE"+guard+"ORDER BY c.position,c.id LIMIT 50",now,page.id):[];
+ const days=mode==='full'?await all<DayRow>(env.DB,"SELECT c.id,CAST(h.hour/86400000 AS INTEGER)*86400000 AS day,SUM(h.up_count) AS up,SUM(h.down_count) AS down,SUM(h.unknown_count) AS unknown"+base+"JOIN check_hourly h ON h.monitor_id=n.id WHERE"+guard+"AND h.hour>=? AND h.hour<=? GROUP BY c.id,day ORDER BY day",page.id,start,now):[];
+ const incidents=(mode==='full'||mode==='feed')&&page.auto_incidents?await all<PublicIncident>(env.DB,"SELECT c.name AS component,i.opened_at,i.resolved_at"+base+"JOIN incidents i ON i.monitor_id=n.id WHERE"+guard+"AND s.auto_incidents=1 AND i.opened_at>=MAX(c.added_at,s.published_at,?) ORDER BY i.opened_at DESC LIMIT 100",page.id,start):[];
+ const series=mode==='full'||mode==='calendar'?await all<WindowSeries & {component:string}>(env.DB,"SELECT c.name AS component,mw.starts_at,mw.ends_at,mw.repeat_days,mw.repeat_until"+base+"JOIN maintenance_windows mw ON mw.monitor_id=n.id WHERE"+guard+"AND COALESCE(mw.repeat_until,mw.ends_at)>? AND mw.starts_at<=? ORDER BY mw.starts_at LIMIT 1000",page.id,now,now+30*86400000):[];
  const maintenance=series.flatMap(w=>occurrences(w,now,now+30*86400000).map(o=>({component:w.component,...o}))).sort((a,b)=>a.starts_at-b.starts_at).slice(0,100);
- const reported_incidents=await publicManualIncidents(env.DB,page.id,page.published_at);
+ const reported_incidents=mode==='full'?await publicManualIncidents(env.DB,page.id,page.published_at):[];
  const still=await stmt(env.DB,"SELECT id FROM status_pages WHERE id=? AND published_at=?",page.id,page.published_at).first();
  if(!still)return null;
+ const dayMaps=new Map<string,Map<number,DayRow>>();
+ for(const d of days){let map=dayMaps.get(d.id);if(!map){map=new Map();dayMaps.set(d.id,map)}map.set(d.day,d)}
  const components=rows.map(c=>{
-  const map=new Map(days.filter(d=>d.id===c.id).map(d=>[d.day,d]));
-  const history=Array.from({length:90},(_,i)=>{const d=start+i*86400000,x=map.get(d);return {day:new Date(d).toISOString().slice(0,10),up:x?.up??0,down:x?.down??0,unknown:x?.unknown??0}});
+  const map=dayMaps.get(c.id);
+  const history=Array.from({length:mode==='full'?90:0},(_,i)=>{const d=start+i*86400000,x=map?.get(d);return {day:new Date(d).toISOString().slice(0,10),up:x?.up??0,down:x?.down??0,unknown:x?.unknown??0}});
   const up=history.reduce((s,d)=>s+d.up,0),down=history.reduce((s,d)=>s+d.down,0);
   return {name:c.name,group:c.group_name,status:publicState(c.state,c.last,c.interval_seconds,!!c.maintenance,env.MONITORING_ENABLED==='true',now),success:up+down?100*up/(up+down):null,history};
  });

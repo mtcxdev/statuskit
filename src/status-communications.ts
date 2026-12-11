@@ -14,6 +14,7 @@ export function domainMap(env:Env):Record<string,string>|null{
 }
 export function mailConfig(env:Env){
  try{const origin=new URL(env.STATUS_ORIGIN??'');if(origin.protocol!=='https:'||origin.origin!==env.STATUS_ORIGIN||origin.username||origin.password||!emailOf(env.STATUS_MAIL_FROM)||typeof env.STATUS_MAIL_KEY!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(env.STATUS_MAIL_KEY)||typeof env.STATUS_TOKEN_SECRET!=='string'||env.STATUS_TOKEN_SECRET.length<32)return null;
+ const domains=domainMap(env);if(!domains||Object.hasOwn(domains,origin.hostname.replace(/\.$/,''))||env.CONSOLE_ORIGIN&&origin.origin!==env.CONSOLE_ORIGIN)return null;
  return {origin:origin.origin,from:env.STATUS_MAIL_FROM!,key:env.STATUS_MAIL_KEY!,secret:env.STATUS_TOKEN_SECRET}}catch{return null}
 }
 export async function tokenFor(secret:string,id:string,purpose:'confirm'|'unsubscribe'|'preferences'){

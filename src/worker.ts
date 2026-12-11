@@ -65,6 +65,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(env.CONSOLE_ORIGIN){
   let consoleOrigin:string;
   try{const u=new URL(env.CONSOLE_ORIGIN);if(u.protocol!=='https:'||u.origin!==env.CONSOLE_ORIGIN||u.username||u.password)throw Error();consoleOrigin=u.origin}catch{return respond('Invalid console origin configuration',503,'text/plain; charset=utf-8')}
+  if(Object.hasOwn(domains,new URL(consoleOrigin).hostname.replace(/\.$/,'')))return respond('Conflicting console and status domain configuration',503,'text/plain; charset=utf-8');
   if(!mapped&&url.origin!==consoleOrigin)return respond('Not found',404,'text/plain; charset=utf-8');
  }
  if(mapped){
@@ -135,14 +136,15 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     const b=await input(req),ok=await tokenAction(env,slug,b.token,action);
     return respond(subscriptionResult(ok,action),ok?200:400);
    }
-   const data=await publicPage(env,slug);
-   if(!data)return error('Status page not found',404);
    if(method!=='GET')return error('Not found',404);
+   const mode=action==='badge.svg'?'badge':action==='rss.xml'||action==='atom.xml'?'feed':action==='maintenance.ics'?'calendar':'full';
+   const data=await publicPage(env,slug,Date.now(),mode);
+   if(!data)return error('Status page not found',404);
+   if(action==='badge.svg')return respond(badge(data),200,'image/svg+xml; charset=utf-8');
+   if(action==='maintenance.ics')return respond(await calendar(slug,data.maintenance),200,'text/calendar; charset=utf-8');
    const news=await updates(env.DB,slug);
    if(action==='status.json')return json({...data,updates:news});
-   if(action==='maintenance.ics')return respond(await calendar(slug,data.maintenance),200,'text/calendar; charset=utf-8');
    if(action==='rss.xml'||action==='atom.xml')return respond(feed(data,mailConfig(env)?.origin??url.origin,action==='atom.xml',news),200,action==='atom.xml'?'application/atom+xml; charset=utf-8':'application/rss+xml; charset=utf-8');
-   if(action==='badge.svg')return respond(badge(data),200,'image/svg+xml; charset=utf-8');
    return respond(renderStatus(data,news,!!mailConfig(env)));
   }
   if(method==='POST'&&path==='/api/heartbeat')return await heartbeat(req,env);

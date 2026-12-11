@@ -17,8 +17,8 @@ import {advanced,savePlan,saveSlo,saveSlow,sloReport} from './advanced.ts';
 import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
 import {apiKeyPage} from './ui.ts';
-import {domainMap,mailConfig,subscribe,requestPreferences,tokenAction,preferenceView,savePreferences,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailStats,mailDiagnostics,mailTick,calendar} from './status-communications.ts';
-import {subscriptionForm,subscriptionResult,preferencesForm,recoveryForm} from './status-ui.ts';
+import {domainMap,mailConfig,subscribe,signupView,resendConfirmation,requestPreferences,tokenAction,preferenceView,savePreferences,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailStats,mailDiagnostics,mailTick,calendar} from './status-communications.ts';
+import {subscriptionForm,subscriptionResult,preferencesForm,recoveryForm,signupForm} from './status-ui.ts';
 import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
 import {builder,renderStatus,feed,badge,publicCss} from './status-ui.ts';
 import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanInvites} from './team.ts';
@@ -69,7 +69,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(mapped){
   const root='/status/'+mapped;
   if(path==='/')path=root;
-  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences)$/.test(path))path=root+path;
+  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences|resend-confirmation)$/.test(path))path=root+path;
   if(path!=='/assets/status.css'&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
  if(method==='GET'&&path==='/manifest.webmanifest')return respond(manifest,200,'application/manifest+json; charset=utf-8');
@@ -93,10 +93,24 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(path==='/mcp')return await mcpServer(req,env,input);
   if(path.startsWith('/api/v1/'))return await developerApi(req,env,input);
   if(path.startsWith('/status/')){
-   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences))?$/.exec(path);
+   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences|resend-confirmation))?$/.exec(path);
    if(!match)return error('Status page not found',404);
    const slug=match[1],action=match[2];
    // GET token links never mutate state; scanners cannot auto-confirm/unsubscribe.
+   if(action==='resend-confirmation'){
+    if(method==='GET')return respond(recoveryForm(slug,true));
+    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
+    await resendConfirmation(env,slug,(await input(req)).email);
+    return respond(subscriptionResult(true,action));
+   }
+   if(action==='subscribe'){
+    if(method==='GET'){
+     const view=await signupView(env,slug);return view?respond(signupForm(slug,view)):error('Subscription unavailable',404);
+    }
+    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
+    const b=await input(req);await subscribe(env,slug,b.email,Date.now(),b);
+    return respond(subscriptionResult(true,'subscribe'));
+   }
    if(action==='recover-preferences'){
     if(method==='GET')return respond(recoveryForm(slug));
     if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
@@ -121,11 +135,6 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    const data=await publicPage(env,slug);
    if(!data)return error('Status page not found',404);
-   if(action==='subscribe'){
-    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
-    if(data.subscriptions&&mailConfig(env))await subscribe(env,slug,(await input(req)).email);
-    return respond(subscriptionResult(true,'subscribe'));
-   }
    if(method!=='GET')return error('Not found',404);
    const news=await updates(env.DB,slug);
    if(action==='status.json')return json({...data,updates:news});

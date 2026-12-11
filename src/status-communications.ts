@@ -21,10 +21,37 @@ export async function tokenFor(secret:string,id:string,purpose:'confirm'|'unsubs
  const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode('statuskit-v1:'+purpose+':'+id))),b=>b.toString(16).padStart(2,'0')).join('');
  return id+'.'+sig;
 }
-export async function subscribe(env:Env,slug:string,value:unknown,now=Date.now()){
+// Parse the same bounded selection format for signup and confirmed preferences.
+function selectionOf(b:Record<string,unknown>,defaultAll=false):string|null|undefined{
+ const mode=b.mode??(defaultAll?'all':undefined);
+ if(mode!=='all'&&mode!=='selected')return undefined;
+ const chosen=Object.entries(b).filter(([key])=>key.startsWith('component_'));
+ if(chosen.length>50||chosen.some(([key,value])=>!idValid(key.slice(10))||value!=='1'&&value!==1))return undefined;
+ return mode==='all'?null:JSON.stringify(chosen.map(([key])=>key.slice(10)).sort());
+}
+export async function signupView(env:Env,slug:string):Promise<PreferenceView|null>{
+ if(!mailConfig(env))return null;
+ const row=await stmt(env.DB,"SELECT title FROM status_pages WHERE slug=? AND published_at IS NOT NULL AND subscriptions=1",slug).first<{title:string}>();
+ if(!row)return null;
+ const components=await all<{id:string;name:string}>(env.DB,"SELECT c.id,c.name FROM status_components c JOIN status_pages p ON p.id=c.page_id WHERE p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 ORDER BY c.position,c.id LIMIT 50",slug);
+ return {title:row.title,selected:null,components};
+}
+export async function subscribe(env:Env,slug:string,value:unknown,now=Date.now(),preferences:Record<string,unknown>={}){
+ const email=emailOf(value),selection=selectionOf(preferences,true);
+ if(!email||!mailConfig(env)||selection===undefined)return;
+ // Expired pending signups may be restarted without waiting for scheduled cleanup.
+ // A duplicate live signup never changes preferences or extends confirmation.
+ const eligible="p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM status_components c WHERE c.page_id=p.id AND c.id=j.value)) AND (SELECT COUNT(*) FROM status_mail_limits WHERE created_at>?)<20";
+ await env.DB.batch([
+  stmt(env.DB,"DELETE FROM status_subscribers WHERE email=? AND confirmed_at IS NULL AND created_at<=? AND page_id IN (SELECT p.id FROM status_pages p WHERE "+eligible+")",email,now-86400000,slug,selection,now-3600000),
+  stmt(env.DB,"INSERT INTO status_subscribers(id,page_id,email,created_at,component_preferences) SELECT ?,p.id,?,?,? FROM status_pages p WHERE "+eligible+" AND (SELECT COUNT(*) FROM status_subscribers WHERE page_id=p.id)<200 ON CONFLICT(page_id,email) DO NOTHING",random(),email,now,selection,slug,selection,now-3600000)
+ ]);
+}
+// Re-send only an existing pending confirmation; never change consent or extend
+// its original lifetime. A fresh signup is required once that lifetime expires.
+export async function resendConfirmation(env:Env,slug:string,value:unknown,now=Date.now()){
  const email=emailOf(value);if(!email||!mailConfig(env))return;
- // Global durable cap survives removal/unsubscribe. Unique page/email prevents repeated mail.
- await stmt(env.DB,"INSERT INTO status_subscribers(id,page_id,email,created_at) SELECT ?,p.id,?,? FROM status_pages p WHERE p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND (SELECT COUNT(*) FROM status_subscribers WHERE page_id=p.id)<200 AND (SELECT COUNT(*) FROM status_mail_limits WHERE created_at>?)<20 ON CONFLICT(page_id,email) DO NOTHING RETURNING id",random(),email,now,slug,now-3600000).first();
+ await stmt(env.DB,"INSERT INTO status_mail(id,subscriber_id,kind,due_at,confirmation_requested_at) SELECT ?,s.id,'confirm',?,? FROM status_subscribers s JOIN status_pages p ON p.id=s.page_id WHERE p.slug=? AND s.email=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND s.confirmed_at IS NULL AND s.created_at>? AND s.created_at<=? AND COALESCE(s.last_confirmation_resend_at,0)<=? AND (SELECT COUNT(*) FROM status_mail_limits WHERE created_at>?)<20 AND NOT EXISTS(SELECT 1 FROM status_mail q WHERE q.subscriber_id=s.id AND q.kind='confirm' AND q.recovery_requested_at IS NULL AND (q.state IN ('pending','sending') OR q.confirmation_requested_at>?)) RETURNING id",random(),now,now,slug,email,now-86400000+900000,now-3600000,now-3600000,now-3600000,now-3600000).first();
 }
 // Indistinguishable public response; only a confirmed address on this page
 // receives a recovery email. The existing global cap also covers these sends.
@@ -56,10 +83,7 @@ export async function preferenceView(env:Env,slug:string,token:unknown):Promise<
 }
 export async function savePreferences(env:Env,slug:string,b:Record<string,unknown>){
  const id=await preferenceIdentity(env,b.token);if(!id)return false;
- if(b.mode!=='all'&&b.mode!=='selected')return false;
- const chosen=Object.entries(b).filter(([key])=>key.startsWith('component_'));
- if(chosen.length>50||chosen.some(([key,value])=>!idValid(key.slice(10))||value!=='1'&&value!==1))return false;
- const selection=b.mode==='all'?null:JSON.stringify(chosen.map(([key])=>key.slice(10)).sort());
+ const selection=selectionOf(b);if(selection===undefined)return false;
  return !!await stmt(env.DB,"UPDATE status_subscribers SET component_preferences=? WHERE id=? AND confirmed_at IS NOT NULL AND EXISTS(SELECT 1 FROM status_pages p WHERE p.id=status_subscribers.page_id AND p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM status_components c WHERE c.page_id=p.id AND c.id=j.value))) RETURNING id",selection,id,slug,selection).first();
 }
 export async function subscriptionPolicy(env:Env,u:string,w:string,p:string,id:string,on:boolean){
@@ -114,7 +138,7 @@ export function mailStats(db:Database,u:string,w:string,p:string){
  return all<MailStats>(db,"SELECT s.id AS page_id,COUNT(CASE WHEN q.state='pending' THEN 1 END) AS pending,COUNT(CASE WHEN q.state='sending' THEN 1 END) AS sending,COUNT(CASE WHEN q.state='sent' THEN 1 END) AS accepted,COUNT(CASE WHEN q.state='failed' THEN 1 END) AS failed,COUNT(CASE WHEN q.state='pending' AND q.attempts>0 THEN 1 END) AS retrying,MIN(CASE WHEN q.state='pending' THEN q.due_at END) AS oldest_due,MAX(q.last_attempt_at) AS last_attempt FROM status_pages s JOIN projects p ON p.id=s.project_id LEFT JOIN status_subscribers b ON b.page_id=s.id LEFT JOIN status_mail q ON q.subscriber_id=b.id WHERE p.id=? AND p.workspace_id=? AND "+admin+" GROUP BY s.id",p,w,w,u);
 }
 export function mailDiagnostics(db:Database,u:string,w:string,p:string){
- return all<MailDiagnostic>(db,"SELECT page_id,kind,state,attempts,last_code,due_at,last_attempt_at FROM (SELECT s.id AS page_id,CASE WHEN q.recovery_requested_at IS NOT NULL THEN 'Preference recovery' WHEN q.kind='confirm' THEN 'Confirmation' WHEN x.automatic=1 THEN 'Automatic incident' WHEN x.manual_incident_id IS NOT NULL THEN 'Reported incident' ELSE 'Announcement' END AS kind,q.state,q.attempts,q.last_code,q.due_at,q.last_attempt_at,ROW_NUMBER() OVER(PARTITION BY s.id ORDER BY COALESCE(q.last_attempt_at,q.due_at) DESC,q.id DESC) AS rank FROM status_mail q JOIN status_subscribers b ON b.id=q.subscriber_id JOIN status_pages s ON s.id=b.page_id JOIN projects p ON p.id=s.project_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=s.id WHERE p.id=? AND p.workspace_id=? AND "+admin+") WHERE rank<=20 ORDER BY page_id,rank",p,w,w,u);
+ return all<MailDiagnostic>(db,"SELECT page_id,kind,state,attempts,last_code,due_at,last_attempt_at FROM (SELECT s.id AS page_id,CASE WHEN q.recovery_requested_at IS NOT NULL THEN 'Preference recovery' WHEN q.confirmation_requested_at IS NOT NULL THEN 'Confirmation resend' WHEN q.kind='confirm' THEN 'Confirmation' WHEN x.automatic=1 THEN 'Automatic incident' WHEN x.manual_incident_id IS NOT NULL THEN 'Reported incident' ELSE 'Announcement' END AS kind,q.state,q.attempts,q.last_code,q.due_at,q.last_attempt_at,ROW_NUMBER() OVER(PARTITION BY s.id ORDER BY COALESCE(q.last_attempt_at,q.due_at) DESC,q.id DESC) AS rank FROM status_mail q JOIN status_subscribers b ON b.id=q.subscriber_id JOIN status_pages s ON s.id=b.page_id JOIN projects p ON p.id=s.project_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=s.id WHERE p.id=? AND p.workspace_id=? AND "+admin+") WHERE rank<=20 ORDER BY page_id,rank",p,w,w,u);
 }
 // Never persist response bodies, addresses, exception strings or credentials.
 export function mailOutcome(status:number,attempts:number){
@@ -149,7 +173,7 @@ export async function mailTick(env:Env,fetcher:typeof fetch=fetch,now=Date.now()
    const confirm=home+'/confirm?token='+await tokenFor(cfg.secret,j.subscriber_id,'confirm');
    const preferences=home+'/preferences?token='+await tokenFor(cfg.secret,j.subscriber_id,'preferences');
    const subject=j.recovery_requested_at!==null?'Manage status updates: '+row.title:j.kind==='confirm'?'Confirm status updates: '+row.title:'Status update: '+row.update_title;
-   const body=j.recovery_requested_at!==null?'Use the preference link below to manage your existing subscription. If you did not request this, ignore this message.':j.kind==='confirm'?'Confirm your subscription within 24 hours: '+confirm+'\nIf you did not request this, ignore this message.':row.phase+'\n\n'+row.body+'\n\n'+home;
+   const body=j.recovery_requested_at!==null?'Use the preference link below to manage your existing subscription. If you did not request this, ignore this message.':j.kind==='confirm'?'Confirm your subscription within 24 hours of your original signup: '+confirm+'\nIf you did not request this, ignore this message.':row.phase+'\n\n'+row.body+'\n\n'+home;
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
    try{const r=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:controller.signal,headers:{authorization:'Bearer '+cfg.key,'content-type':'application/json','Idempotency-Key':'statuskit-'+j.id},body:JSON.stringify({from:cfg.from,to:[row.email],subject:subject.replace(/[\r\n]/g,' '),text:body+'\n\nManage component preferences: '+preferences+'\n\nUnsubscribe: '+unsubscribe})});void r.body?.cancel().catch(()=>{});const outcome=mailOutcome(r.status,j.attempts);state=outcome.state;code=outcome.code;if(r.status===429||r.status===503)retryAfter=r.headers.get('retry-after')}catch{state=j.attempts<5?'pending':'failed';code=controller.signal.aborted?'network_timeout':'network_error'}finally{clearTimeout(timer)}
   }

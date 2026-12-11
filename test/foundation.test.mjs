@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0025_subscriber_preferences.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0026_mail_observability.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0027_subscriber_admin.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0025_subscriber_preferences.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0026_mail_observability.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0027_subscriber_admin.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0028_subscription_onboarding.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -1290,4 +1290,84 @@ test('recovery shares global cap and revocation invalidates queued recovery, inc
  await mailTick(f.env,f.fetcher,now+86400001);
  assert.equal(f.jobs.length,0);assert.equal(f.db.prepare('SELECT state FROM status_mail WHERE recovery_requested_at IS NOT NULL').get().state,'failed');
  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_subscribers WHERE id=?').get(id).n,1);
+});
+
+test('signup component preferences are page-scoped, consent-gated and immutable on duplicate signup',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const cid=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id,path=f.p.path+'/subscribe';
+ const html=await(await get(f.env,path)).text();assert.match(html,/Selected components only/);assert.ok(html.includes('component_'+cid));
+ assert.equal((await post(f.env,path,{email:'invalid@example.com',mode:'selected',['component_'+'a'.repeat(32)]:1})).status,200);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,0);
+ assert.equal((await post(f.env,path,{email:'reader@example.com',mode:'selected',['component_'+cid]:1})).status,200);
+ const row=()=>f.db.prepare("SELECT * FROM status_subscribers WHERE email='reader@example.com'").get();
+ assert.equal(row().confirmed_at,null);assert.deepEqual(JSON.parse(row().component_preferences),[cid]);
+ const original=row();
+ await post(f.env,path,{email:'reader@example.com',mode:'all'});
+ assert.equal(row().id,original.id);assert.equal(row().created_at,original.created_at);assert.equal(row().component_preferences,original.component_preferences);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,1);
+ const token=f.jobs[0].text.match(/confirm\?token=([a-f0-9.]+)/)[1];
+ assert.equal((await post(f.env,f.p.path+'/confirm',{token})).status,200);
+ await post(f.env,path,{email:'reader@example.com',mode:'selected'});
+ assert.equal(row().component_preferences,original.component_preferences);
+ await post(f.env,path,{email:'pageonly@example.com',mode:'selected'});
+ assert.equal(f.db.prepare("SELECT component_preferences FROM status_subscribers WHERE email='pageonly@example.com'").get().component_preferences,'[]');
+});
+test('confirmation resend is non-enumerating, bounded and preserves original expiry and preferences',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const {subscribe,resendConfirmation,mailDiagnostics}=await import('../src/status-communications.ts'),now=Date.now(),cid=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id;
+ await subscribe(f.env,f.p.slug,'pending@example.com',now-7200000,{mode:'selected',['component_'+cid]:1});
+ const row=()=>f.db.prepare("SELECT * FROM status_subscribers WHERE email='pending@example.com'").get();
+ const initial=row();
+ // Original queued confirmation must finish before a resend can be scheduled.
+ await resendConfirmation(f.env,f.p.slug,'pending@example.com',now);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_mail WHERE confirmation_requested_at IS NOT NULL').get().n,0);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,1);
+ const path=f.p.path+'/resend-confirmation',responses=[];
+ f.subscriber('confirmed@example.com',true);
+ for(const email of ['pending@example.com','unknown@example.com','confirmed@example.com','pending@example.com','invalid']){const r=await post(f.env,path,{email});assert.equal(r.status,200);responses.push(await r.text())}
+ assert.ok(responses.every(r=>r===responses[0]));assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_mail WHERE confirmation_requested_at IS NOT NULL').get().n,1);
+ assert.equal((await post(f.env,path,{email:'pending@example.com'},'',{origin:'https://other.test'})).status,403);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,2);assert.deepEqual(f.jobs[1].to,['pending@example.com']);
+ const firstToken=f.jobs[0].text.match(/confirm\?token=([a-f0-9.]+)/)[1],secondToken=f.jobs[1].text.match(/confirm\?token=([a-f0-9.]+)/)[1];
+ assert.equal(firstToken,secondToken);assert.equal(row().created_at,initial.created_at);assert.equal(row().component_preferences,initial.component_preferences);assert.equal(row().confirmed_at,null);
+ const u=f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by;
+ assert.ok((await mailDiagnostics(f.env.DB,u,f.s.w,f.s.p)).some(x=>x.kind==='Confirmation resend'));
+ assert.equal((await post(f.env,f.p.path+'/confirm',{token:secondToken})).status,200);
+});
+test('expired pending signup restarts with fresh consent and invalidates its old token',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const {subscribe,resendConfirmation}=await import('../src/status-communications.ts'),now=Date.now();
+ await subscribe(f.env,f.p.slug,'expired@example.com',now-86400001,{mode:'selected'});
+ const old=f.db.prepare("SELECT * FROM status_subscribers WHERE email='expired@example.com'").get(),token=await tokenFor(f.env.STATUS_TOKEN_SECRET,old.id,'confirm');
+ await resendConfirmation(f.env,f.p.slug,'expired@example.com',now);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_mail WHERE confirmation_requested_at IS NOT NULL').get().n,0);
+ await subscribe(f.env,f.p.slug,'expired@example.com',now,{mode:'all'});
+ const fresh=f.db.prepare("SELECT * FROM status_subscribers WHERE email='expired@example.com'").get();
+ assert.notEqual(fresh.id,old.id);assert.equal(fresh.created_at,now);assert.equal(fresh.component_preferences,null);assert.equal(fresh.confirmed_at,null);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM status_mail WHERE subscriber_id=?').get(old.id).n,0);
+ assert.equal((await post(f.env,f.p.path+'/confirm',{token})).status,400);
+});
+test('resend respects durable cap, near-expiry window, confirmation and publication revocation',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const {subscribe,resendConfirmation}=await import('../src/status-communications.ts'),now=Date.now();
+ await subscribe(f.env,f.p.slug,'reader@example.com',now-7200000);
+ const id=f.db.prepare("SELECT id FROM status_subscribers WHERE email='reader@example.com'").get().id;
+ f.db.prepare("UPDATE status_mail SET state='sent' WHERE subscriber_id=?").run(id);
+ const add=f.db.prepare('INSERT INTO status_mail_limits(id,created_at) VALUES (?,?)');
+ for(let n=0;n<20;n++)add.run('resend-limit-'+n,now);
+ await resendConfirmation(f.env,f.p.slug,'reader@example.com',now);
+ const count=()=>f.db.prepare('SELECT COUNT(*) AS n FROM status_mail WHERE confirmation_requested_at IS NOT NULL').get().n;
+ assert.equal(count(),0);f.db.prepare('DELETE FROM status_mail_limits').run();
+ f.db.prepare('UPDATE status_subscribers SET created_at=? WHERE id=?').run(now-86400000+600000,id);
+ await resendConfirmation(f.env,f.p.slug,'reader@example.com',now);assert.equal(count(),0);
+ f.db.prepare('UPDATE status_subscribers SET created_at=? WHERE id=?').run(now-7200000,id);
+ const env={...f.env,STATUS_DOMAINS:JSON.stringify({'status.example.com':f.p.slug})};
+ const r=await handle(new Request('https://status.example.com/resend-confirmation',{method:'POST',headers:{origin:'https://status.example.com','content-type':'application/x-www-form-urlencoded'},body:'email=reader%40example.com'}),env);
+ assert.equal(r.status,200);assert.equal(count(),1);
+ await f.subscriptions(0);await f.subscriptions(1);assert.equal(count(),0);
+ await resendConfirmation(f.env,f.p.slug,'reader@example.com',now);assert.equal(count(),0);
+ await resendConfirmation(f.env,f.p.slug,'reader@example.com',now+3601000);assert.equal(count(),1);
+ const token=await tokenFor(f.env.STATUS_TOKEN_SECRET,id,'confirm');
+ assert.equal((await post(f.env,f.p.path+'/confirm',{token})).status,200);assert.equal(count(),0);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
 });

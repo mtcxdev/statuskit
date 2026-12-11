@@ -2,6 +2,7 @@ import {all,stmt,run,type Database,type Env} from './db.ts';
 import {random} from './auth.ts';
 import {nameOf,idValid} from './workspaces.ts';
 import {activeMaintenance,occurrences,type WindowSeries} from './maintenance.ts';
+import {publicManualIncidents,type ManualPublicIncident} from './manual-incidents.ts';
 import {integer,message} from './incidents.ts';
 export interface StatusPage {id:string;slug:string;title:string;description:string;theme:string;layout:string;accent:string;published_at:number|null;auto_incidents:number;subscriptions:number;incident_mail:number}
 export interface Component {id:string;page_id:string;monitor_id:string;name:string;group_name:string;position:number}
@@ -49,7 +50,7 @@ type PublicState='operational'|'outage'|'degraded'|'maintenance'|'unknown';
 interface PublicComponent {name:string;group:string;status:PublicState;success:number|null;history:{day:string;up:number;down:number;unknown:number}[]}
 interface PublicIncident {component:string;opened_at:number;resolved_at:number|null}
 interface PublicWindow {component:string;starts_at:number;ends_at:number}
-export interface PublicPage {title:string;description:string;theme:string;layout:string;accent:string;slug:string;subscriptions:boolean;status:PublicState;components:PublicComponent[];incidents:PublicIncident[];maintenance:PublicWindow[]}
+export interface PublicPage {title:string;description:string;theme:string;layout:string;accent:string;slug:string;subscriptions:boolean;status:PublicState;components:PublicComponent[];incidents:PublicIncident[];maintenance:PublicWindow[];reported_incidents:ManualPublicIncident[]}
 export function publicState(state:string,last:number|null,interval:number,maintenance:boolean,enabled:boolean,now:number):PublicState{
  if(maintenance)return 'maintenance';
  if(!enabled||last===null||last>now||now-last>Math.max(180000,2*interval*1000+60000)||['paused','draft','unknown'].includes(state))return 'unknown';
@@ -74,6 +75,7 @@ export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<Pub
  const incidents=page.auto_incidents?await all<PublicIncident>(env.DB,"SELECT c.name AS component,i.opened_at,i.resolved_at"+base+"JOIN incidents i ON i.monitor_id=n.id WHERE"+guard+"AND s.auto_incidents=1 AND i.opened_at>=MAX(c.added_at,s.published_at,?) ORDER BY i.opened_at DESC LIMIT 100",page.id,start):[];
  const series=await all<WindowSeries & {component:string}>(env.DB,"SELECT c.name AS component,mw.starts_at,mw.ends_at,mw.repeat_days,mw.repeat_until"+base+"JOIN maintenance_windows mw ON mw.monitor_id=n.id WHERE"+guard+"AND COALESCE(mw.repeat_until,mw.ends_at)>? AND mw.starts_at<=? ORDER BY mw.starts_at LIMIT 1000",page.id,now,now+30*86400000);
  const maintenance=series.flatMap(w=>occurrences(w,now,now+30*86400000).map(o=>({component:w.component,...o}))).sort((a,b)=>a.starts_at-b.starts_at).slice(0,100);
+ const reported_incidents=await publicManualIncidents(env.DB,page.id,page.published_at);
  const still=await stmt(env.DB,"SELECT id FROM status_pages WHERE id=? AND published_at=?",page.id,page.published_at).first();
  if(!still)return null;
  const components=rows.map(c=>{
@@ -82,5 +84,5 @@ export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<Pub
   const up=history.reduce((s,d)=>s+d.up,0),down=history.reduce((s,d)=>s+d.down,0);
   return {name:c.name,group:c.group_name,status:publicState(c.state,c.last,c.interval_seconds,!!c.maintenance,env.MONITORING_ENABLED==='true',now),success:up+down?100*up/(up+down):null,history};
  });
- return {title:page.title,description:page.description,slug:page.slug,subscriptions:page.subscriptions===1,theme:page.theme,layout:page.layout,accent:page.accent,status:aggregate(components.map(c=>c.status)),components,incidents,maintenance};
+ return {title:page.title,description:page.description,slug:page.slug,subscriptions:page.subscriptions===1,theme:page.theme,layout:page.layout,accent:page.accent,status:aggregate(components.map(c=>c.status)),components,incidents,maintenance,reported_incidents};
 }

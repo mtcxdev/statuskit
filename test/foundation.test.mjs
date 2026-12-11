@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -1033,4 +1033,68 @@ test('incident mail policy is scoped to page administrator and automatic fanout 
  assert.equal((await post(f.env,'/status-pages/update',{...f.s,id:f.p.id,title:'Manual',body:'Public details',phase:'investigating'},f.c)).status,303);
  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM public_updates').get().n,2);
  const data=await(await get(f.env,f.p.path+'/status.json')).json();assert.equal(data.updates.length,1);assert.equal(data.updates[0].title,'Manual');
+});
+
+test('manual public incident lifecycle, revision fencing, feed and measured status independence',async()=>{
+ const f=await incidentMailFixture();
+ const create={...f.s,id:f.p.id,title:'Checkout disruption',body:'Investigating <script> issue'};
+ assert.equal((await post(f.env,'/status-pages/incident-create',create,f.c)).status,303);
+ const getRow=()=>f.db.prepare('SELECT * FROM manual_public_incidents').get(),i=getRow();
+ const step=(phase,body,revision=getRow().last_update_id,from=getRow().phase)=>post(f.env,'/status-pages/incident-advance',{...f.s,id:i.id,phase,from,revision,body},f.c);
+ assert.equal((await step('identified','Root cause identified')).status,303);
+ assert.equal((await step('monitoring','Stale request',i.last_update_id,'identified')).status,409);
+ assert.equal((await step('investigating','Invalid regression')).status,409);
+ assert.equal((await step('monitoring','Mitigation applied')).status,303);
+ assert.equal((await step('resolved','Restored')).status,303);
+ assert.equal((await step('resolved','Duplicate resolution')).status,409);
+ const data=await(await get(f.env,f.p.path+'/status.json')).json();
+ assert.equal(data.status,'unknown');assert.equal(data.incidents.length,0);assert.equal(data.reported_incidents.length,1);assert.equal(data.reported_incidents[0].phase,'resolved');
+ assert.equal(data.updates.length,4);assert.ok(!JSON.stringify(data).includes('last_update_id'));assert.ok(!JSON.stringify(data).includes(f.p.m));
+ const html=await(await get(f.env,f.p.path)).text();assert.match(html,/Reported incidents/);assert.match(html,/&lt;script&gt;/);assert.ok(!html.includes('<script> issue'));
+ assert.match(await(await get(f.env,f.p.path+'/rss.xml')).text(),/Checkout disruption/);
+});
+test('manual incident component scope and publication generation enforce isolation',async()=>{
+ const f=await incidentMailFixture(),other=await register(f.env,'other@example.test','192.0.2.4'),s2=await workspace(f.env,other),p2=await livePage(f.env,f.db,other,s2,'other-page');
+ const own=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id,foreign=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(p2.id).id;
+ const create=component_id=>post(f.env,'/status-pages/incident-create',{...f.s,id:f.p.id,title:'Incident',body:'Public report',component_id},f.c);
+ assert.equal((await create(foreign)).status,409);assert.equal((await create(own)).status,303);
+ const i=f.db.prepare('SELECT * FROM manual_public_incidents').get();
+ assert.equal(i.component_name,'Public API');
+ assert.equal((await post(f.env,'/status-pages/incident-advance',{...s2,id:i.id,from:'investigating',phase:'resolved',revision:i.last_update_id,body:'Foreign'},other)).status,409);
+ await post(f.env,'/status-pages/unpublish',{...f.s,id:f.p.id},f.c);
+ assert.equal((await create(own)).status,409);
+ const {publishPage}=await import('../src/status.ts');
+ await publishPage(f.env.DB,f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by,f.s.w,f.s.p,f.p.id,true,Date.now()+100);
+ const data=await(await get(f.env,f.p.path+'/status.json')).json();assert.equal(data.reported_incidents.length,0);assert.equal(data.updates.length,0);
+ assert.equal((await post(f.env,'/status-pages/incident-advance',{...f.s,id:i.id,from:'investigating',phase:'resolved',revision:i.last_update_id,body:'Old'},f.c)).status,409);
+});
+test('manual incident email is optional, rate limited, and delivered in lifecycle order',async()=>{
+ const f=await incidentMailFixture();
+ await f.subscriptions(1);f.subscriber('confirmed@example.com',true);f.subscriber('pending@example.com',false);
+ const {createManualIncident,advanceManualIncident}=await import('../src/manual-incidents.ts'),u=f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by,now=Date.now();
+ assert.equal(await createManualIncident(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Incident',body:'Opening',notify:1},now),true);
+ let i=f.db.prepare('SELECT * FROM manual_public_incidents').get();
+ const advance=(phase,notify,at)=>advanceManualIncident(f.env.DB,u,f.s.w,f.s.p,i.id,{from:i.phase,revision:i.last_update_id,phase,body:phase,notify},at);
+ assert.equal(await advance('identified',1,now+1),false);
+ assert.equal(await advance('identified',0,now+1),true);
+ i=f.db.prepare('SELECT * FROM manual_public_incidents').get();
+ assert.equal(await advance('resolved',1,now+300002),true);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE kind='update'").get().n,2);
+ await mailTick(f.env,f.fetcher,now+300003);assert.equal(f.jobs.length,1);assert.match(f.jobs[0].text,/Opening/);
+ await mailTick(f.env,f.fetcher,now+300004);assert.equal(f.jobs.length,2);assert.match(f.jobs[1].text,/resolved/);
+ assert.deepEqual(f.jobs.map(j=>j.to),[['confirmed@example.com'],['confirmed@example.com']]);
+});
+test('manual incidents reserve quota for resolution and revocation clears queued lifecycle mail',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);f.subscriber('confirmed@example.com',true);
+ const {createManualIncident,advanceManualIncident}=await import('../src/manual-incidents.ts'),u=f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by,now=Date.now();
+ assert.equal(await createManualIncident(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Incident',body:'Opening',notify:1},now),true);
+ const i=f.db.prepare('SELECT * FROM manual_public_incidents').get();
+ const insert=f.db.prepare("INSERT INTO public_updates(id,page_id,title,body,phase,created_at) VALUES (?,?,?,?,?,?)");
+ for(let n=0;n<498;n++)insert.run('quota-'+n,f.p.id,'Announcement','Public','investigating',now-600000);
+ assert.equal(await createManualIncident(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Another',body:'Report'},now+1),false);
+ const step=phase=>advanceManualIncident(f.env.DB,u,f.s.w,f.s.p,i.id,{from:'investigating',revision:i.last_update_id,phase,body:'Progress'},now+1);
+ assert.equal(await step('monitoring'),false);assert.equal(await step('resolved'),true);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM public_updates').get().n,500);
+ await f.subscriptions(0);await f.subscriptions(1);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
 });

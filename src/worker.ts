@@ -1,3 +1,4 @@
+import {createManualIncident,advanceManualIncident,managedIncidents} from './manual-incidents.ts';
 import {saveMcp} from './mcp-policy.ts';
 import {saveDns} from './dns.ts';
 import {githubConfig,githubLink,startGithub,githubCallback,readyGithub,finishGithub,unlinkGithub,oauthCookie} from './github-oauth.ts';
@@ -307,6 +308,8 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     else if(idValid(id)){
      if(action==='subscriptions'&&(b.enabled==='0'||b.enabled==='1'||b.enabled===0||b.enabled===1))ok=await subscriptionPolicy(env,user.id,w,p,id,String(b.enabled)==='1');
      else if(action==='incident-mail'&&(b.enabled==='0'||b.enabled==='1'||b.enabled===0||b.enabled===1))ok=await incidentMailPolicy(env,user.id,w,p,id,String(b.enabled)==='1');
+     else if(action==='incident-create')ok=await createManualIncident(env.DB,user.id,w,p,id,b);
+     else if(action==='incident-advance')ok=await advanceManualIncident(env.DB,user.id,w,p,id,b);
      else if(action==='update')ok=await postUpdate(env.DB,user.id,w,p,id,b);
      else if(action==='edit')ok=await editPage(env.DB,user.id,w,p,id,b);
      else if(action==='publish'||action==='unpublish')ok=await publishPage(env.DB,user.id,w,p,id,action==='publish');
@@ -373,7 +376,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p),emailVerified:await verified(env,user),identityReady:!!identityConfig(env)}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),manualIncidents:await managedIncidents(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p),emailVerified:await verified(env,user),identityReady:!!identityConfig(env)}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);

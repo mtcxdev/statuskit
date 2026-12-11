@@ -57,3 +57,5 @@ Final 8C verification: 317/317 source tests, locked install, zero npm-reported v
 9A CI at 318c20b: 325/325 source tests, locked audit, strict typecheck, bundle, 14 disposable local D1 migrations and existing runtime smoke passed ([run 48762310809](https://github.com/mtcxdev/statuskit/actions/runs/48762310809)). Live identity mail and actual browser verification/reset remain open.
 
 9B-1: Apply 0015 and verify TOTP enrollment, login/replay, recovery, disabling and password reset using a real browser/authenticator. Back up the independent encryption key securely. No production credentials used.
+
+9B-1: CI run 48764132741 at 9011f16 passed 332/332 tests, strict typecheck, dependency audit, bundle, 15 local D1 migrations and existing local Worker smoke. Actual TOTP browser/authenticator flows still require verification.

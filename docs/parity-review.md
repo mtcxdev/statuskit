@@ -29,3 +29,5 @@ The core checkpoints delivered a working preview, not the complete original feat
 Chromium on Ubuntu 24.04 (CI run 48759520233) confirmed actual form login after the referrer-policy fix and rendered the desktop overview, tablet monitor list, mobile dark settings and mobile public status page. All sampled viewport widths matched document scroll width. Screenshots were inspected; temporary browser harness removed. This does not establish exhaustive responsive, accessibility or installation coverage.
 
 10C-1 implements nine DNS record types, owner-scoped answer validation, expected value assertions and optional resolver AD checking. Custom resolvers, TTL policy, independent DNSSEC validation and MCP schema drift remain pending.
+
+10C-2 implements MCP required capabilities and structural baseline drift (legacy tool schemas and modern/legacy capabilities), not full client/protocol parity. Remote authorization, modern tool inventory and live server verification remain pending.

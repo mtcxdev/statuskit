@@ -1,3 +1,4 @@
+import {saveMcp} from './mcp-policy.ts';
 import {saveDns} from './dns.ts';
 import {auditEvents} from './audit.ts';
 import {setSloAlerts} from './slo-alerts.ts';
@@ -76,7 +77,7 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
    }
    return fail('method_not_allowed',405,{'allow':'GET, POST'});
   }
-  const match=/^\/api\/v1\/monitors\/([a-f0-9]{32})(?:\/(checks|hourly|activate|pause|http-plan|slo|slo-alerts|slow|dns))?$/.exec(path);
+  const match=/^\/api\/v1\/monitors\/([a-f0-9]{32})(?:\/(checks|hourly|activate|pause|http-plan|slo|slo-alerts|slow|dns|mcp-policy))?$/.exec(path);
   if(!match)return fail('not_found',404);
   const id=match[1],action=match[2]??'';
   const m=await stmt(env.DB,"SELECT id,name,type,target,interval_seconds,timeout_ms,state FROM monitors WHERE id=? AND workspace_id=? AND project_id=?",id,w,p).first<Monitor>();
@@ -84,6 +85,7 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
   if(method==='GET'){
    if(!action)return json({monitor:m});
    if(action==='http-plan')return m.type==='http'?json({plan:JSON.parse((await advanced(env.DB,u,w,p,id))?.http_plan??'[]')}):fail('not_http_monitor',409);
+   if(action==='mcp-policy'){if(m.type!=='mcp')return fail('not_mcp_monitor',409);const a=await advanced(env.DB,u,w,p,id);return a?json({policy:JSON.parse(a.mcp_policy),observed:a.mcp_observed,observed_at:a.mcp_observed_at}):fail('not_found',404);}
    if(action==='dns')return m.type==='dns'?json({policy:JSON.parse((await advanced(env.DB,u,w,p,id))!.dns_policy)}):fail('not_dns_monitor',409);
    if(action==='slow')return m.type==='http'?json({slow_ms:(await advanced(env.DB,u,w,p,id))?.slow_ms??null}):fail('not_http_monitor',409);
    if(action==='slo')return json({slo:await sloReport(env.DB,u,w,p,id)});
@@ -97,6 +99,7 @@ export async function dispatch(req:Request,env:Env,input:Input,a:Principal):Prom
    const b=await body();return Object.keys(b).length===1&&await savePlan(env.DB,env,u,w,p,id,b.plan,approved)?json({updated:true}):fail('invalid_plan_or_state',409);
   }
   if(method==='POST'&&action==='slo-alerts'){const b=await body();return Object.keys(b).length===1&&await setSloAlerts(env.DB,u,w,p,id,b.enabled)?json({updated:true}):fail('invalid_configuration',400);}
+  if(method==='POST'&&action==='mcp-policy'){const b=await body();return Object.keys(b).length===1&&await saveMcp(env.DB,u,w,p,id,b.policy)?json({updated:true}):fail('invalid_mcp_policy_or_state',409);}
   if(method==='POST'&&action==='dns'){const b=await body();return Object.keys(b).length===1&&await saveDns(env.DB,u,w,p,id,b.policy)?json({updated:true}):fail('invalid_dns_policy_or_state',409);}
   if(method==='POST'&&action==='slow'){const b=await body();return Object.keys(b).length===1&&await saveSlow(env.DB,u,w,p,id,b.slow_ms)?json({updated:true}):fail('invalid_threshold_or_state',409);}
   if(method==='POST'&&action==='slo'){

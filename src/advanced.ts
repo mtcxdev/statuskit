@@ -100,9 +100,9 @@ export async function saveSlow(db:Database,u:string,w:string,p:string,id:string,
  if(n!==null&&(typeof n!=='number'||!Number.isSafeInteger(n)||n<100||n>=30000))return false;
  return !!await stmt(db,"UPDATE monitors SET slow_ms=?,down_streak=0,up_streak=0 WHERE id=? AND workspace_id=? AND project_id=? AND type='http' AND state IN ('draft','paused') AND (? IS NULL OR ?<timeout_ms) AND "+member+" RETURNING id",n,id,w,p,n,n,w,u).first();
 }
-export interface Advanced {dns_policy:string;slow_ms:number|null;http_plan:string;slo_bps:number|null;slo_since:number|null;slo_alerts:number}
+export interface Advanced {mcp_policy:string;mcp_observed:string|null;mcp_observed_at:number|null;dns_policy:string;slow_ms:number|null;http_plan:string;slo_bps:number|null;slo_since:number|null;slo_alerts:number}
 export function advanced(db:Database,u:string,w:string,p:string,id:string){
- return stmt(db,"SELECT n.dns_policy,n.slow_ms,n.http_plan,n.slo_bps,n.slo_since,n.slo_alerts FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND m.user_id=?",id,w,p,u).first<Advanced>();
+ return stmt(db,"SELECT n.mcp_policy,n.mcp_observed,n.mcp_observed_at,n.dns_policy,n.slow_ms,n.http_plan,n.slo_bps,n.slo_since,n.slo_alerts FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND m.user_id=?",id,w,p,u).first<Advanced>();
 }
 export function errorBudget(up:number,down:number,unknown:number,bps:number){
  const measured=up+down,allowed=measured*(10000-bps)/10000;

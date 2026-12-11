@@ -9,7 +9,7 @@ const target='https://example.com/health',now=Date.now();
 const settings={MONITORING_ENABLED:'true',HTTP_TARGETS:JSON.stringify([target])};
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0011_advanced_monitoring.sql','0017_slow_response.sql','0018_dns_policy.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0011_advanced_monitoring.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const user='a'.repeat(32),w='b'.repeat(32),p='c'.repeat(32);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(user,'owner@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'Workspace',user,now);
@@ -78,4 +78,21 @@ test('latency threshold never changes failure or unknown results, non-HTTP or un
  for(const r of [{...result,status:'down'},{...result,status:'unknown'},{...result,latency_ms:null},{...result,latency_ms:100}])assert.deepEqual(classifyLatency(m,r),r);
  assert.deepEqual(classifyLatency({...m,type:'dns'},result),result);
  assert.deepEqual(classifyLatency({...m,slow_ms:null},result),result);
+});
+
+test('MCP observations are lease-fenced; baseline does not change automatically',async()=>{
+ const f=fixture(),id=f.add('mcp','draft',target),p={mode:'capabilities',required:[],baseline:null};
+ const {saveMcp}=await import('../src/mcp-policy.ts');
+ assert.equal(await saveMcp(f.DB,f.user,f.w,f.p,id,p),true);assert.ok(await activate(f.DB,f.env,f.user,f.w,f.p,id,''));
+ const [m]=await claim(f.DB,Date.now());
+ const hash='a'.repeat(64);await finish(f.DB,m,{status:'up',latency_ms:1,code:'mcp_baseline_unset',mcp_observed:hash},Date.now());
+ const row=f.db.prepare('SELECT mcp_policy,mcp_observed,mcp_observed_at FROM monitors WHERE id=?').get(id);
+ assert.equal(row.mcp_observed,hash);assert.ok(row.mcp_observed_at);assert.equal(JSON.parse(row.mcp_policy).baseline,null);
+ await finish(f.DB,m,{status:'down',latency_ms:1,code:'mcp_schema_drift',mcp_observed:'b'.repeat(64)},Date.now());
+ assert.equal(f.db.prepare('SELECT mcp_observed FROM monitors WHERE id=?').get(id).mcp_observed,hash);
+ assert.equal(await saveMcp(f.DB,f.user,f.w,f.p,id,{...p,baseline:hash}),false);
+ await pause(f.DB,f.user,f.w,f.p,id);assert.equal(await saveMcp(f.DB,f.user,f.w,f.p,id,{...p,baseline:hash}),true);
+ assert.equal(JSON.parse(f.db.prepare('SELECT mcp_policy FROM monitors WHERE id=?').get(id).mcp_policy).baseline,hash);
+ assert.equal(await saveMcp(f.DB,f.user,f.w,f.p,id,{...p,mode:'tools'}),true);
+ assert.equal(f.db.prepare('SELECT mcp_observed FROM monitors WHERE id=?').get(id).mcp_observed,null);
 });

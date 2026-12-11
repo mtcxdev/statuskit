@@ -52,3 +52,5 @@
 - Feature-parity 10B: operator-scoped HTTP request profiles with fixed methods, headers, authentication and bodies; conditional guided setup and secret placeholders.
 
 - Feature-parity 10C-1: nine DNS record types, scoped answer checks, expected value assertions and optional authenticated-data policy.
+
+- Feature-parity 10C-2: MCP capability assertions, bounded legacy inventory, explicit structural SHA-256 baseline and lease-fenced observation.

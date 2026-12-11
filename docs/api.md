@@ -76,3 +76,7 @@ The existing HTTP plan endpoint accepts optional `profile` on a step. The alias 
 ### DNS record policy
 
 GET `/api/v1/monitors/:id/dns` returns `{ "policy": { "type": "A", "expected": [], "match": "all", "require_ad": false } }`. POST with the same shape requires manage scope, an inactive DNS monitor and a valid policy. Nine record types, at most eight expected values, `all` or `any`, optional resolver AD requirement. See advanced monitoring for normalization and response semantics.
+
+### MCP monitor policy
+
+GET `/api/v1/monitors/:id/mcp-policy` returns `{ "policy": { "mode": "reachability", "required": [], "baseline": null }, "observed": null, "observed_at": null }`. POST with `{ "policy": { "mode": "capabilities", "required": ["tools"], "baseline": null } }` requires manage scope and draft/paused MCP monitor. Modes are reachability, capabilities and tools (legacy only). Baseline is null or a 64-character lowercase SHA-256 hex digest. Use the last complete observation digest only after independent review; no automatic acceptance. Changing modes clears the observation. See docs/advanced.md.

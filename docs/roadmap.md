@@ -24,3 +24,5 @@ Notification baseline: Slack, Discord, Teams, Telegram, Lark/Feishu, ntfy, Pager
 10C-1: configurable DNS type/expected values/AD, bounded CNAME following, DNS-only service labels, scoped REST and monitor UI. MCP schema drift pending next.
 
 10C-1 initial CI: 355 tests passed; stricter match-mode validation added afterward. Live DNS/browser and MCP schema-drift work pending.
+
+10C-2: opt-in MCP capability requirements and structural schema fingerprints, explicit baseline management, bounded legacy tools/list inventory, scoped REST/UI and lease-fenced latest observation. Modern tool inventory, detailed diffs, remote auth and live protocol validation remain pending.

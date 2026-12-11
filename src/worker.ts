@@ -1,3 +1,4 @@
+import {subscriberDirectory,removeSubscriber} from './subscriber-admin.ts';
 import {createManualIncident,advanceManualIncident,managedIncidents} from './manual-incidents.ts';
 import {saveMcp} from './mcp-policy.ts';
 import {saveDns} from './dns.ts';
@@ -16,8 +17,8 @@ import {advanced,savePlan,saveSlo,saveSlow,sloReport} from './advanced.ts';
 import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
 import {apiKeyPage} from './ui.ts';
-import {domainMap,mailConfig,subscribe,tokenAction,preferenceView,savePreferences,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailStats,mailDiagnostics,mailTick,calendar} from './status-communications.ts';
-import {subscriptionForm,subscriptionResult,preferencesForm} from './status-ui.ts';
+import {domainMap,mailConfig,subscribe,requestPreferences,tokenAction,preferenceView,savePreferences,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailStats,mailDiagnostics,mailTick,calendar} from './status-communications.ts';
+import {subscriptionForm,subscriptionResult,preferencesForm,recoveryForm} from './status-ui.ts';
 import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
 import {builder,renderStatus,feed,badge,publicCss} from './status-ui.ts';
 import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanInvites} from './team.ts';
@@ -68,7 +69,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(mapped){
   const root='/status/'+mapped;
   if(path==='/')path=root;
-  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences)$/.test(path))path=root+path;
+  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences)$/.test(path))path=root+path;
   if(path!=='/assets/status.css'&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
  if(method==='GET'&&path==='/manifest.webmanifest')return respond(manifest,200,'application/manifest+json; charset=utf-8');
@@ -92,10 +93,16 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(path==='/mcp')return await mcpServer(req,env,input);
   if(path.startsWith('/api/v1/'))return await developerApi(req,env,input);
   if(path.startsWith('/status/')){
-   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences))?$/.exec(path);
+   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences))?$/.exec(path);
    if(!match)return error('Status page not found',404);
    const slug=match[1],action=match[2];
    // GET token links never mutate state; scanners cannot auto-confirm/unsubscribe.
+   if(action==='recover-preferences'){
+    if(method==='GET')return respond(recoveryForm(slug));
+    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
+    await requestPreferences(env,slug,(await input(req)).email);
+    return respond(subscriptionResult(true,action));
+   }
    if(action==='preferences'){
     const privacy={'referrer-policy':'no-referrer'};
     if(method==='GET'){
@@ -320,6 +327,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
      else if(action==='incident-mail'&&(b.enabled==='0'||b.enabled==='1'||b.enabled===0||b.enabled===1))ok=await incidentMailPolicy(env,user.id,w,p,id,String(b.enabled)==='1');
      else if(action==='incident-create')ok=await createManualIncident(env.DB,user.id,w,p,id,b);
      else if(action==='incident-advance')ok=await advanceManualIncident(env.DB,user.id,w,p,id,b);
+     else if(action==='subscriber-remove'&&idValid(b.page_id)&&String(b.confirm)==='1'){
+      ok=await removeSubscriber(env.DB,user.id,w,p,b.page_id,id);
+      if(ok)return redirect(pathFor('status-pages/subscribers',w,p)+'&id='+b.page_id);
+     }
      else if(action==='update')ok=await postUpdate(env.DB,user.id,w,p,id,b);
      else if(action==='edit')ok=await editPage(env.DB,user.id,w,p,id,b);
      else if(action==='publish'||action==='unpublish')ok=await publishPage(env.DB,user.id,w,p,id,action==='publish');
@@ -365,6 +376,12 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    if(path==='/api/alerting')return json(data);
    const monitors=await listMonitors(env.DB,user.id,w,p);
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,await summary(env.DB,user.id,w,p),enabled(env),data));
+  }
+  if(method==='GET'&&path==='/status-pages/subscribers'){
+   if(!canManage(project.role))return error('Forbidden',403);
+   const data=await subscriberDirectory(env.DB,user.id,w,p,url.searchParams.get('id')??'',url.searchParams);
+   if(!data)return error('Subscriber directory unavailable',404);
+   return respond(dashboard('subscribers',user.email,workspaces,workspace,projects,project,[],undefined,enabled(env),{directory:data}),200,'text/html; charset=utf-8',{'referrer-policy':'no-referrer'});
   }
   if(method==='GET'&&['/overview','/monitors','/settings','/status-pages','/api/monitors','/api/projects','/api/checks','/checks','/api/hourly','/api/slo'].includes(path)){
    if(path==='/api/projects')return json({projects});

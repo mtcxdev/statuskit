@@ -36,3 +36,8 @@ Configure .dev.vars from the blank example first. Keep any local state separate 
 - Added sequential migration tests, including a seeded version-1 database and integrity/foreign-key verification.
 
 Remaining issues are tracked as release gates, not represented as completed.
+
+## 8B changes
+
+- Split cron processing into independent scheduled groups; review the new delivery cadence and verify production limits independently.
+- Added local Wrangler HTTP/cron smoke test using temporary D1 state, generated credentials and loopback only. CI result must be checked before marking this gate complete.

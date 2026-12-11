@@ -1,3 +1,4 @@
+import {scheduled} from './scheduler.ts';
 import {deviceStatus,subscribeDevice,unsubscribeDevice,pushTick} from './push.ts';
 import {manifest,serviceWorker,pushClient,appIcon} from './pwa.ts';
 import {auditEvents,pruneAudit} from './audit.ts';
@@ -278,4 +279,4 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   return error('Not found',404);
  }catch(e){if(e instanceof BadInput)return error(e.message,400);if(e instanceof Error&&/(workspace_limit|project_limit|monitor_limit|channel_limit|invite_limit|membership_limit|status_page_limit|status_component_limit|api_key_limit|push_device_limit)/.test(e.message))return error('Installation resource limit reached',409);return error('Service unavailable',503)}
 }
-export default {fetch:handle,async scheduled(_event:unknown,env:Env){const outcomes=await Promise.allSettled([tick(env),alertTick(env),cleanInvites(env.DB),mailTick(env),cleanKeys(env.DB),sloTick(env),pruneAudit(env.DB),pushTick(env)]);if(outcomes.some(x=>x.status==='rejected'))throw Error('Scheduled processing failed')}};
+export default {fetch:handle,scheduled};

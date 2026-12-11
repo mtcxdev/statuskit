@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 8A: release hardening and verification**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **checkpoint 8B: scheduler isolation and runtime smoke**, with monitoring disabled by default.
 
 ## Implemented
 
@@ -182,3 +182,9 @@ Optional Web Push is disabled by default. Generate a P-256 VAPID key with `node 
 ## Checkpoint 8A: release hardening
 
 The latest checkpoint 7C hosted CI run failed at TypeScript checking (`src/ui.ts`, numeric hidden form field). The runtime-source tests were green but did not compile the code. The hidden-field value is now passed as a string; CI remains strict and now also attempts a Worker dry-run bundle and migration application against disposable local D1 state. No cloud deployment or artifact upload is included in CI. Invalid STATUS_DOMAINS now fails closed with 503 rather than exposing ordinary console routes on a malformed public-domain configuration; trailing-dot mapped hostnames are treated as public-only. Expired browser subscriptions no longer block re-registration with the same endpoint. Migration tests exercise a fresh install and an upgrade preserving original tenant records, with SQLite integrity and foreign-key checks. See [release checklist](docs/release-checklist.md) for explicit unresolved blockers and verification instructions. No claim of full parity or production readiness.
+
+## Checkpoint 8B: runtime and scheduler isolation
+
+Cron work is split into five separate invocations: checks every minute, incident deliveries every two minutes, objective evaluation/delivery every three minutes (the existing per-hour evaluation fence remains), subscriber mail and push on odd minutes, and maintenance cleanup every ten minutes. This reduces the number of D1 calls and simultaneous queues per invocation. Delivery may be delayed by the new cadence. Deploy the updated cron configuration together with the Worker. This is not a measured Free-plan capacity guarantee: review daily D1 row usage, subrequests, CPU, scheduler lag and actual deployment constraints. See [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
+
+The disposable runtime smoke script (`node scripts/runtime-smoke.mjs`) launches Wrangler locally, migrates a temporary D1 database, uses generated test-only credentials, performs authenticated HTTP and public endpoint operations, restarts after making a heartbeat due, invokes the local scheduled route and verifies the resulting observation. No remote database or live provider is used. Requires installed dependencies and Node 24. It is a runtime integration test, not a browser visual test.

@@ -5,11 +5,11 @@ import {slugOf} from './status.ts';
 export interface Update {title:string;body:string;phase:string;created_at:number}
 const admin="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin'))";
 const scope="project_id IN (SELECT id FROM projects WHERE id=? AND workspace_id=?) AND "+admin;
-export function domainMap(env:Env):Record<string,string>{
- try{const v=JSON.parse(env.STATUS_DOMAINS??'{}');if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length>100)return {};
+export function domainMap(env:Env):Record<string,string>|null{
+ try{const v=JSON.parse(env.STATUS_DOMAINS??'{}');if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length>100)return null;
  const result:Record<string,string>=Object.create(null);
- for(const [host,slug] of Object.entries(v)){if(host.length>253||!host.includes('.')||!host.split('.').every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(x))||!/^[a-z]/.test(host.split('.').at(-1)!)||!slugOf(slug))return {};result[host]=slug as string}
- return result}catch{return {}}
+ for(const [host,slug] of Object.entries(v)){if(host.length>253||!host.includes('.')||!host.split('.').every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(x))||!/^[a-z]/.test(host.split('.').at(-1)!)||!slugOf(slug))return null;result[host]=slug as string}
+ return result}catch{return null}
 }
 export function mailConfig(env:Env){
  try{const origin=new URL(env.STATUS_ORIGIN??'');if(origin.protocol!=='https:'||origin.origin!==env.STATUS_ORIGIN||origin.username||origin.password||!emailOf(env.STATUS_MAIL_FROM)||typeof env.STATUS_MAIL_KEY!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(env.STATUS_MAIL_KEY)||typeof env.STATUS_TOKEN_SECRET!=='string'||env.STATUS_TOKEN_SECRET.length<32)return null;

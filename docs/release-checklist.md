@@ -1,0 +1,38 @@
+# StatusKit release gates
+
+This branch is a gated self-hosted preview, not an unrestricted hosted monitoring service. Do not merge or tag solely because the Node source tests pass.
+
+## Required checks
+- [ ] Hosted CI: dependency install, strict TypeScript, source suite, Wrangler dry-run bundle and disposable local D1 migrations all green.
+- [ ] Generate and review package-lock.json from a trusted npm installation; use npm ci for reproducible CI thereafter. Audit dependencies and review Wrangler versions. No permanent browser screenshot suite or artifact upload is required.
+- [ ] Start Wrangler locally against freshly migrated D1; exercise signup/login/logout, workspace roles, monitor drafts and heartbeat, REST, MCP, public publishing, subscriber actions and cron. Test migration upgrade with a backed-up populated database.
+- [ ] Test browser layout at desktop, tablet and mobile widths, themes, keyboard navigation, overflow, PWA installation and notification permissions. Use temporary screenshots.
+- [ ] Run production-like CPU/subrequest/SQL-read/write benchmarks under the intended Cloudflare plan. Four due checks per minute is an initial bound, not a capacity guarantee. Regional probes and multiple queues increase request counts. Measure queue lag and missed check coverage; do not claim uptime for unmeasured intervals.
+- [ ] Independently review SSRF, DNS rebinding, cross-tenant permissions, revocation, CSRF, rate limits and public data redaction. Exact operator allowlists are not public DNS/IP pinning. Never enable unrestricted tenant-defined targets. Use owned, reviewed endpoints, dedicated trusted probe deployment and egress controls. Review public and console host isolation after DNS changes.
+- [ ] Configure a fresh staging account with independent secrets and dummy endpoints. Verify Cloudflare bindings, migrations, cron, probe TLS and actual providers (including push); avoid real customer messages. Backup D1 and stable encryption/auth secrets before upgrading production. Keep monitoring/alerting/push disabled until verified.
+- [ ] Review remaining feature gaps against docs/roadmap.md. At a minimum, document the absence of email verification/recovery, OAuth/TOTP, modern MCP authorization, project-specific membership, complete JSON Schema and full OpenUptime parity. Do not market as fully equivalent.
+- [ ] Review license and setup instructions; record exact tested commit and environments. Merge and release only after explicit owner approval and accepted residual risks.
+
+## Local smoke commands
+
+Use Node 24 and npm. On the review branch:
+
+```sh
+npm install --no-audit --no-fund
+npm run typecheck
+npm test
+npx wrangler deploy --dry-run --outdir /tmp/statuskit-bundle
+npx wrangler d1 migrations apply DB --local
+npm run dev
+```
+
+Configure .dev.vars from the blank example first. Keep any local state separate from production. A dry run does not validate real remote bindings or deploy an application. The all-migrations tests use real SQLite, not the D1 runtime. A successful local smoke test is not a production load or security audit.
+
+## Findings addressed in 8A
+
+- Latest 7C hosted CI: npm installation succeeded, typecheck failed at src/ui.ts(44,323), tests skipped. Fixed the numeric hidden field without weakening compiler settings.
+- Invalid custom-domain mapping previously defaulted to an empty map, unintentionally enabling normal console routes. Now rejects requests until corrected. Hostname matching includes a normalized trailing dot.
+- An expired push device could occupy a unique endpoint and block re-registration until cleanup; remove the expired device before registration. Live-session endpoint ownership remains enforced.
+- Added sequential migration tests, including a seeded version-1 database and integrity/foreign-key verification.
+
+Remaining issues are tracked as release gates, not represented as completed.

@@ -35,6 +35,9 @@ export async function vapid(config:NonNullable<Awaited<ReturnType<typeof pushCon
 export async function subscribeDevice(env:Env,user:Session,w:string,p:string,endpoint:unknown){
  const value=endpointOf(endpoint),config=await pushConfig(env);
  if(!value||!config)return false;
+ // Clear expired sessions using this endpoint before enforcing uniqueness. A
+ // browser may sign in again after its previous eight-hour session expires.
+ await run(env.DB,"DELETE FROM push_devices WHERE endpoint=? AND session_hash IN (SELECT hash FROM sessions WHERE expires_at<=?)",value,Date.now());
  return !!await stmt(env.DB,"INSERT INTO push_devices(session_hash,project_id,endpoint,vapid_key,created_at) SELECT s.hash,p.id,?,?,? FROM sessions s JOIN memberships m ON m.user_id=s.user_id JOIN projects p ON p.workspace_id=m.workspace_id WHERE s.hash=? AND s.user_id=? AND s.expires_at>? AND p.workspace_id=? AND p.id=? AND NOT EXISTS(SELECT 1 FROM push_devices d WHERE d.endpoint=? AND d.session_hash<>s.hash) ON CONFLICT(session_hash) DO UPDATE SET project_id=excluded.project_id,endpoint=excluded.endpoint,vapid_key=excluded.vapid_key,created_at=excluded.created_at RETURNING session_hash",value,config.publicKey,Date.now(),user.hash,user.id,Date.now(),w,p,value).first();
 }
 export async function unsubscribeDevice(env:Env,user:Session){

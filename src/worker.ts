@@ -47,7 +47,9 @@ const pathFor=(page:string,w:string,p:string)=>'/'+page+'?w='+w+'&p='+p;
 export async function handle(req:Request,env:Env):Promise<Response>{
  const url=new URL(req.url),method=req.method;
  let path=url.pathname;
- const mapped=domainMap(env)[url.hostname];
+ const domains=domainMap(env);
+ if(!domains)return respond('Invalid status domain configuration',503,'text/plain; charset=utf-8');
+ const mapped=domains[url.hostname.toLowerCase().replace(/\.$/,'')];
  if(mapped){
   const root='/status/'+mapped;
   if(path==='/')path=root;

@@ -1,2 +1,9 @@
 AUTH_PEPPER=""
 SIGNUP_CODE=""
+
+# Optional. Never commit real keys.
+PUSH_VAPID_JWK=""
+STATUS_MAIL_KEY=""
+STATUS_TOKEN_SECRET=""
+PROBE_TOKEN=""
+ALERT_DESTINATIONS="{}"

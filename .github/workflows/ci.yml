@@ -20,3 +20,7 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - name: Validate Worker bundle (no deployment)
+        run: npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/statuskit-bundle"
+      - name: Apply all migrations to disposable local D1
+        run: npx --no-install wrangler d1 migrations apply DB --local --persist-to "$RUNNER_TEMP/statuskit-d1"

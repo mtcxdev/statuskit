@@ -32,3 +32,5 @@
 - Checkpoint 7B: scoped LogStream/GitHub integration adapters, transactional entity audit history and objective transition delivery queue.
 
 - Checkpoint 7C: bounded JSON Schema assertions, network-only PWA and session-scoped generic Web Push signals.
+
+- Checkpoint 8A: fix reported TypeScript form error, fail closed on malformed status-domain maps, handle expired push registrations, add migration integrity tests and local D1/bundle CI gates.

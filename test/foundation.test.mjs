@@ -268,7 +268,7 @@ test('subscription caps, expiry and disabled configuration',async()=>{
  await mailTick({...env,STATUS_MAIL_KEY:''},()=>{throw Error('no mail')});assert.equal(db.prepare('SELECT COUNT(*) AS n FROM status_subscribers').get().n,19);
 });
 test('calendar escaping and UTF8 folding',async()=>{const content=await calendar('slug',[{component:'API,;\n'+ 'é'.repeat(80),starts_at:Date.UTC(2026,11,10),ends_at:Date.UTC(2026,11,11)}]);assert.match(content,/API\\,\\;\\n/);for(const line of content.split('\r\n'))assert.ok(Buffer.byteLength(line)<=75);assert.match(content,/DTSTART:20261210T000000Z/)});
-test('domain configuration is strict',()=>{assert.deepEqual(Object.entries(domainMap({STATUS_DOMAINS:'{"status.example.com":"news-test"}'})),[['status.example.com','news-test']]);for(const x of ['{"localhost":"news-test"}','{"https://example.com":"news-test"}','{"example.com":"../bad"}'])assert.equal(Object.keys(domainMap({STATUS_DOMAINS:x})).length,0)});
+test('domain configuration is strict',()=>{assert.deepEqual(Object.entries(domainMap({STATUS_DOMAINS:'{"status.example.com":"news-test"}'})),[['status.example.com','news-test']]);for(const x of ['{"localhost":"news-test"}','{"https://example.com":"news-test"}','{"example.com":"../bad"}'])assert.equal(domainMap({STATUS_DOMAINS:x}),null)});
 
 async function apiKey(env,c,s,scope='manage'){
  const r=await post(env,'/developer/create',{...s,name:'CI',scope,days:30},c);assert.equal(r.status,200,await r.clone().text());
@@ -576,4 +576,29 @@ test('push queue respects disabled routing, expiry, and project changes',async()
  const t=await workspace(env,c,'Other');await post(env,'/api/push/subscribe',{...t,endpoint:pushEndpoint},c);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_jobs').get().n,0);
  assert.equal(db.prepare('SELECT project_id FROM push_devices').get().project_id,t.p);
  db.prepare('UPDATE sessions SET expires_at=0').run();const {claimPush}=await import('../src/push.ts');assert.deepEqual(await claimPush(env),[]);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,0);
+});
+
+test('invalid custom domain config fails closed instead of exposing the console',async()=>{
+ const {env}=fixture({STATUS_DOMAINS:'{"status.example.com":"news-test","oops":"bad"}'});
+ for(const path of ['/login','/api/health','/status/news-test','/mcp','/assets/app.js']){
+  const r=await handle(new Request('https://status.example.com'+path),env);assert.equal(r.status,503);assert.equal(r.headers.get('cache-control'),'no-store');assert.ok(!(await r.text()).includes('Sign in'));
+ }
+});
+test('custom domains also isolate a trailing-dot hostname',async()=>{
+ const {env,db}=fixture({STATUS_DOMAINS:'{"status.example.com":"news-test"}'}),c=await register(env),s=await workspace(env,c);await livePage(env,db,c,s);
+ const host=path=>handle(new Request('https://status.example.com.'+path,{headers:{cookie:c}}),env);
+ assert.equal((await host('/')).status,200);assert.equal((await host('/login')).status,404);assert.equal((await host('/api/health')).status,404);assert.equal((await host('/mcp')).status,404);
+});
+test('expired browser endpoint can register again after session expiry',async()=>{
+ const {env,db}=await pushEnvironment(),c=await register(env),s=await workspace(env,c);
+ assert.equal((await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},c)).status,200);
+ const hash=db.prepare('SELECT session_hash FROM push_devices').get().session_hash;db.prepare('UPDATE sessions SET expires_at=0 WHERE hash=?').run(hash);
+ // Re-login creates a new session. Reinsert an expired session/device to
+ // simulate expiration between login cleanup and subscription registration.
+ const fresh=cookieOf(await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD}));
+ assert.ok(fresh);
+ const old='f'.repeat(64),uid=db.prepare('SELECT id FROM users').get().id;db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(old,uid,0);
+ db.prepare('INSERT INTO push_devices VALUES (?,?,?,?,?)').run(old,s.p,pushEndpoint,'old-key',0);
+ assert.equal((await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},fresh)).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,1);assert.notEqual(db.prepare('SELECT session_hash FROM push_devices').get().session_hash,old);
 });

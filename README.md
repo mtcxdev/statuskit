@@ -1,16 +1,18 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open-source, MIT licensed. This branch implements **feature-parity 9A: account verification and recovery**, with monitoring disabled by default.
+Cloudflare-first monitoring and incident communication platform. Open source, MIT licensed. The current gated self-hosted preview candidate includes 13 monitoring types, incidents, notification channels, status pages and developer APIs. Monitoring and alert processing are disabled by default. Live Cloudflare staging and provider validation are still required before a production release.
 
 ## Implemented
 
-- Email/password sign-up (operator registration code required), login, hashed revocable eight-hour sessions and rate limits.
-- Multiple workspaces and projects; default project on creation; membership role model and server-side ownership checks.
-- Overview, monitor drafts and settings with responsive server-rendered TypeScript UI and light/dark theme.
-- Draft schema for HTTP, TCP, DNS, WebSocket, heartbeat, PostgreSQL, MySQL, Redis, domain, EVM, Solana, MCP and SSL. Drafts do not make network requests; all 13 monitor types can be activated when configured.
-- D1 migration, local SQLite integration tests and CI.
+- Email/password accounts, optional verified-email policy, recovery, authenticator TOTP and explicit GitHub account linking.
+- Multiple workspaces and projects, scoped team roles, expiring sessions, API keys and rate limits.
+- Scheduled HTTP, DNS, heartbeat, TCP, WebSocket, TLS, PostgreSQL, MySQL, Redis, domain expiry, EVM, Solana and MCP checks. Probe-backed checks require a trusted external probe; non-heartbeat targets must meet the documented policy.
+- Incidents, recurring maintenance, dependency chains, escalation tiers, HTTP assertions, DNS policies, SLOs and error-budget alerts.
+- Public status pages, scoped domain mappings, JSON, RSS/Atom, badges, calendars, component subscriptions and signed email receipts.
+- REST and bearer-authenticated MCP tools, configuration portability, audit history, PWA and optional Web Push.
+- Responsive server-rendered TypeScript console, D1 migrations, guided setup and local Worker/runtime tests.
 
-The initial UI is intentionally server-rendered, with no React or Hono dependency yet. Scheduled HTTP, DNS A-record, heartbeat, EVM/Solana RPC, RDAP domain expiration, MCP reachability, and optional TCP/Redis/WebSocket/TLS/PostgreSQL/MySQL probe checks are implemented; automatic incidents and initial alert delivery are implemented; opt-in public status pages are implemented. The console reports observed check success, not time-based uptime. Do not deploy as an unrestricted public signup service; email verification, password recovery, OAuth, TOTP and independent security review are pending. Workspace-level membership is enforced; project-specific membership grants are not yet implemented.
+Measured success is based on observed checks, not time-based uptime. This is not an unrestricted public signup service, and project-specific membership grants, full upstream parity, independent security review and production capacity verification remain outstanding. See [release gates](docs/release-checklist.md) and [staging procedure](docs/staging.md).
 
 ## Local setup
 

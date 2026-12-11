@@ -92,3 +92,15 @@ Release sequence: finish runtime CI, actual browser audit and security/capacity 
 - Remaining release gates: hosted browser findings, populated D1 upgrade and staging validation, live dummy provider/OAuth/TOTP/push/receipt checks, actual Cloudflare quota/CPU/queue measurements and final owner-approved release. No production changes.
 
 12B browser/upgrade follow-up: ordinary CI at 4f1f5dd passed 412 tests and actual-runtime smoke; temporary browser job ran all 104 combinations and browser login, preferences and keyboard checks. It failed only for page-level overflow in the status builder at 320 and 390 px in both themes (509 px content). Bounded nested grid tracks/details and retained table-local horizontal scrolling; re-run hosted audit before removing its harness. Added a populated migration 0024→0029 regression covering existing confirmed recipients, targeted and global announcements, queued and sent mail, historical defaults, preference revocation and suppression. SQLite upgrade test passed; remote D1 upgrade and production staging are still unverified.
+
+## 12C preview candidate handoff
+
+- [x] Hosted source tests, typecheck, dependency audit, bundle, 29 local D1 migrations and expanded local Worker smoke passed at 31c13e5 ([run 48801676724](https://github.com/mtcxdev/statuskit/actions/runs/48801676724)).
+- [x] Temporary Chromium job passed all 104 page/theme/viewport combinations (13 routes, 320/390/768/1440 px, light/dark), real browser login and preference submission, skip-link focus and theme toggle. This is a targeted functional/layout audit, not full WCAG certification, physical-device testing or PWA notification verification.
+- [x] Remove temporary browser harness and workflow job; retain source and actual-runtime smoke coverage. No permanent browser packages or screenshots.
+- [x] Populated SQLite upgrades passed, including subscriber/incident/mail history. Remote D1 backup/restore and migration remain untested.
+- [x] Consolidate setup/readme/changelog and add read-only configuration preflight. See staging.md for exact staging sequence, capacity bounds, integration matrix and rollback requirements.
+- [ ] Owner supplies or configures an isolated staging Worker, D1 and HTTPS origin with independent credentials. Verify remote readiness, cron, quota/capacity and enabled integrations; independent security review remains open.
+- [ ] Owner approves merge/tag/preview release after reviewing staging results and accepted residual risks.
+
+No production or staging resources were created or changed. Code-level preview preparation is complete subject to final CI; operational gates remain deliberately open. No additional expansion required before the gated preview.

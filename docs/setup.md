@@ -15,6 +15,7 @@ The wizard creates missing placeholders before asking questions. It asks for the
 | Command | Effect |
 |---|---|
 | npm run build | Generate missing placeholders, typecheck and create a local dry-run bundle in dist; no remote action |
+| npm run preflight | Read-only validation of saved .env.statuskit; shows destination and feature flags, never secret values; no remote action |
 | npm run setup | Interactive deployment configuration only; no migration or deployment |
 | npm run deploy | Interactive configuration, explicit confirmation, local typecheck/dry-run, remote D1 migration and Wrangler deployment |
 | npm run dev | Run local Worker using manually configured .dev.vars |
@@ -31,7 +32,7 @@ The generated `.env.statuskit` holds deployment settings and secrets. `.dev.vars
 
 ## Environment variables
 
-All current Worker variables and deployment identifiers are generated. `AUTH_PEPPER` is required; use at least 32 characters. `SIGNUP_CODE` is required only when gated registration is on. Optional credentials are requested only for enabled features. See the generated file and README for each feature's settings. Use exact HTTPS origin with no trailing slash, and never map the console hostname as a public status hostname.
+All current Worker variables and deployment identifiers are generated. `AUTH_PEPPER` is required; use at least 32 characters. `SIGNUP_CODE` is required only when gated registration is on. Optional credentials are requested only for enabled features. See the generated file and README for each feature's settings. Use exact HTTPS origin with no trailing slash, and never map the console hostname as a public status hostname. Guided setup uses the canonical console origin for status subscriber links automatically. Validate saved configuration with npm run preflight before deployment. The check does not prove remote bindings or provider credentials work.
 
 For existing installations, restore the previous configuration and secrets before running setup. The wizard does not retrieve hidden Cloudflare secrets or discover remote variable values; review the target and every flag before deploying. It does not automatically create a D1 database, DNS records, GitHub OAuth App or Resend domain. Existing nonempty local credentials are preserved by default, not guaranteed to match a remote deployment. Blank optional secrets are not uploaded. Keep old credentials needed by existing accounts. Provider verification, production capacity and full live deployment remain operator responsibilities.
 

@@ -3,7 +3,6 @@
 ## Unreleased
 
 - Foundation: D1 migrations, accounts, workspace/project scopes, draft monitors and server-rendered console.
-- Monitoring engine and status publishing remain planned.
 
 - Checkpoint 2A: bounded scheduled HTTP/DNS/heartbeat checks, operator target approval, fenced leases, retained history and monitor activation/pause.
 
@@ -54,3 +53,9 @@
 - Feature-parity 10C-1: nine DNS record types, scoped answer checks, expected value assertions and optional authenticated-data policy.
 
 - Feature-parity 10C-2: MCP capability assertions, bounded legacy inventory, explicit structural SHA-256 baseline and lease-fenced observation.
+
+
+- 11A: recurring maintenance, multi-tier incident escalation and transitive dependencies.
+- 11B–C: automatic and manual public incident communications, component preferences, subscriber administration, confirmation/recovery links, mail observability, signed receipt processing and suppression.
+- 12A–B: application hardening, host isolation and status endpoint performance, actual Worker subscriber/role smoke, populated communication upgrades and hosted Chromium layout/form/keyboard audit.
+- Release preparation: remove temporary browser harness, add local deployment preflight, validate deployment flag values and consolidate staging/release documentation. Production staging remains a release gate.

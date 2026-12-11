@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {parseEnv} from 'node:util';
-import {generateTemplates,envLine,deploymentConfig,baseConfig,secretNames} from '../scripts/setup.mjs';
+import {generateTemplates,envLine,deploymentConfig,baseConfig,secretNames,preflight} from '../scripts/setup.mjs';
 test('build placeholders include all Worker environment fields and preserve existing secrets',()=>{
  const dir=mkdtempSync(join(tmpdir(),'statuskit-setup-test-'));
  try{
@@ -48,4 +48,22 @@ test('deployment rejects invalid public mappings and incompatible subscription l
  assert.ok(deploymentConfig(mail));assert.throws(()=>deploymentConfig({...mail,STATUS_ORIGIN:'https://status.example.com'}),/canonical console origin/);
  assert.throws(()=>deploymentConfig({...mail,CONSOLE_ORIGIN:'',STATUS_ORIGIN:'https://status.example.com',STATUS_DOMAINS:'{"status.example.com":"public-page"}'}),/canonical console origin/);
  assert.throws(()=>deploymentConfig({...mail,STATUS_MAIL_KEY:''}),/valid sender/);
+});
+
+
+test('read-only deployment preflight validates booleans and exposes no secrets or target URLs',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'statuskit-preflight-'));
+ try{
+  const file=join(dir,'deployment.env');
+  assert.throws(()=>preflight(file),/No saved deployment configuration/);
+  const values={...baseConfig.vars,WORKER_NAME:'statuskit-staging',D1_DATABASE_NAME:'statuskit-staging',D1_DATABASE_ID:'12345678-1234-1234-1234-123456789abc',AUTH_PEPPER:'a'.repeat(64),SIGNUP_CODE:'b'.repeat(32),CONSOLE_ORIGIN:'https://console.example.com',HTTP_TARGETS:'["https://example.com/private"]'};
+  const content=Object.entries(values).map(([k,v])=>envLine(k,v)).join('\n')+'\n';
+  writeFileSync(file,content);
+  const summary=preflight(file);
+  assert.equal(summary.worker,'statuskit-staging');assert.equal(summary.monitoring,'false');assert.equal(summary.statusMail,false);
+  for(const secret of [values.AUTH_PEPPER,values.SIGNUP_CODE,'https://example.com/private'])assert.ok(!JSON.stringify(summary).includes(secret));
+  assert.equal(readFileSync(file,'utf8'),content);
+  assert.throws(()=>deploymentConfig({...values,SIGNUP_ENABLED:'False'}),/SIGNUP_ENABLED must be true or false/);
+  assert.throws(()=>deploymentConfig({...values,MONITORING_ENABLED:'yes'}),/MONITORING_ENABLED must be true or false/);
+ }finally{rmSync(dir,{recursive:true,force:true})}
 });

@@ -30,21 +30,3 @@ jobs:
         run: node scripts/runtime-smoke.mjs
       - name: Generate environment placeholders without deploying
         run: node scripts/setup.mjs --template
-  browser-release-audit:
-    # Temporary release audit; remove after review. No screenshot uploads or permanent package changes.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: npm ci --no-audit --no-fund
-      - name: Install temporary browser driver
-        run: npm install --prefix "$RUNNER_TEMP/statuskit-browser" --no-audit --no-fund --no-save playwright-core@1.51.1
-      - name: Audit local Worker in Chromium
-        run: |
-          export STATUSKIT_PLAYWRIGHT="$RUNNER_TEMP/statuskit-browser/node_modules/playwright-core/index.mjs"
-          export STATUSKIT_CHROME="$(command -v google-chrome || command -v chromium)"
-          test -n "$STATUSKIT_CHROME"
-          node scripts/runtime-smoke.mjs

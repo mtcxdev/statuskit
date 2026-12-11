@@ -41,6 +41,7 @@ export function deploymentConfig(v){
  if(!/^[a-z0-9][a-z0-9-]{0,62}$/.test(v.WORKER_NAME)||! /^[A-Za-z0-9_-]{1,64}$/.test(v.D1_DATABASE_NAME)||! /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v.D1_DATABASE_ID)||/^0{8}-(?:0{4}-){3}0{12}$/.test(v.D1_DATABASE_ID))throw Error('Set a valid Worker name, D1 name and non-placeholder database ID.');
  cfg.name=v.WORKER_NAME;cfg.d1_databases[0].database_name=v.D1_DATABASE_NAME;cfg.d1_databases[0].database_id=v.D1_DATABASE_ID;
  cfg.vars=Object.fromEntries(Object.keys(baseConfig.vars).map(k=>[k,v[k]??defaults[k]]));
+ for(const k of ['MONITORING_ENABLED','ALERTS_ENABLED','STATUS_RECEIPTS_ENABLED','PUSH_ENABLED','REQUIRE_VERIFIED_EMAIL','REQUIRE_TOTP','SIGNUP_ENABLED','TOTP_ENROLLMENT_ENABLED'])if(!['true','false'].includes(cfg.vars[k]))throw Error(k+' must be true or false.');
  const secrets=Object.fromEntries(secretNames.filter(k=>typeof v[k]==='string'&&v[k]!=='').map(k=>[k,v[k]]));
  if(!secrets.AUTH_PEPPER||secrets.AUTH_PEPPER.length<32)throw Error('AUTH_PEPPER is required (at least 32 characters).');
  if(cfg.vars.SIGNUP_ENABLED==='true'&&(!secrets.SIGNUP_CODE||secrets.SIGNUP_CODE.length<16))throw Error('Gated registration requires SIGNUP_CODE.');
@@ -144,7 +145,8 @@ async function interactive(){
   if(await flag('ALERTS_ENABLED','Enable notification delivery?'))await json('ALERT_DESTINATIONS','Project-bound alert destinations (JSON object; Enter to keep saved)', 'object',true);
   if(await yes('Configure custom public status hostnames?',v.STATUS_DOMAINS!=='{}'))await json('STATUS_DOMAINS','Public hostname to status-page slug map (JSON object)','object');else v.STATUS_DOMAINS='{}';
   if(await yes('Enable status-page subscriber emails?',!!v.STATUS_MAIL_FROM)){
-   await field('STATUS_ORIGIN','Status link HTTPS origin',validOrigin);
+   v.STATUS_ORIGIN=v.CONSOLE_ORIGIN;
+   console.log('Subscriber links use the canonical console origin: '+v.STATUS_ORIGIN);
    await field('STATUS_MAIL_FROM','Resend verified status sender',validEmail);
    await secret('STATUS_MAIL_KEY','Status email Resend API key',token);
    await secret('STATUS_TOKEN_SECRET','Status subscriber token secret',x=>x.length>=32,generated,fresh||!v.STATUS_TOKEN_SECRET);
@@ -162,7 +164,7 @@ async function interactive(){
   }
   const {config,secrets}=deploymentConfig(v);
   console.log('\nReview (secret values hidden)\nWorker: '+config.name+'\nDatabase: '+v.D1_DATABASE_NAME+' / '+v.D1_DATABASE_ID+'\nConsole: '+v.CONSOLE_ORIGIN);
-  for(const k of ['SIGNUP_ENABLED','REQUIRE_VERIFIED_EMAIL','REQUIRE_TOTP','MONITORING_ENABLED','ALERTS_ENABLED','PUSH_ENABLED'])console.log(k+': '+v[k]);
+  for(const k of ['SIGNUP_ENABLED','REQUIRE_VERIFIED_EMAIL','REQUIRE_TOTP','MONITORING_ENABLED','ALERTS_ENABLED','STATUS_RECEIPTS_ENABLED','PUSH_ENABLED'])console.log(k+': '+v[k]);
   console.log('GitHub: '+(v.GITHUB_CLIENT_ID?'enabled':'disabled')+'\nTOTP availability: '+(v.TOTP_ENCRYPTION_KEY?'configured':'not configured')+'\nAccount mail: '+(v.AUTH_MAIL_FROM?'configured':'disabled')+'\nSecret names to upload: '+Object.keys(secrets).join(', '));
   if(!await yes('Save this configuration?',true)){rl.close();return null}
   atomicWrite(production,'# StatusKit deployment configuration. Never commit this file.\n'+Object.entries(v).map(([k,value])=>envLine(k,value)).join('\n')+'\n');
@@ -174,7 +176,19 @@ function command(file,args){
  const r=spawnSync(process.execPath,[join(root,file),...args],{cwd:root,stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
  if(r.error||r.status!==0)throw Error('Command failed: '+file.split('/').at(-1));
 }
+// Read-only validation: no template writes, provider calls, migrations or deployment.
+export function preflight(file=production){
+ if(!existsSync(file))throw Error('No saved deployment configuration. Run npm run setup first.');
+ const {config}=deploymentConfig({...defaults,...parseEnv(readFileSync(file,'utf8'))});
+ const v=config.vars;
+ return {worker:config.name,database:config.d1_databases[0].database_name,databaseId:config.d1_databases[0].database_id,console:v.CONSOLE_ORIGIN,monitoring:v.MONITORING_ENABLED,alerts:v.ALERTS_ENABLED,signup:v.SIGNUP_ENABLED,statusMail:!!v.STATUS_MAIL_FROM,receipts:v.STATUS_RECEIPTS_ENABLED,push:v.PUSH_ENABLED};
+}
 async function main(){
+ if(process.argv.includes('--check')){
+  if(process.argv.includes('--deploy')||process.argv.includes('--template'))throw Error('Use --check alone.');
+  console.log(JSON.stringify(preflight(),null,2));
+  console.log('Local configuration valid. Remote bindings and providers have not been verified.');return;
+ }
  generateTemplates();
  if(process.argv.includes('--template')){console.log('Environment placeholders ready (.dev.vars and .env.statuskit). Existing values preserved.');return}
  const setup=await interactive();if(!setup){console.log('Setup cancelled; no deployment.');return}

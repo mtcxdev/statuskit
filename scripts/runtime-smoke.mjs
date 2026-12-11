@@ -34,6 +34,7 @@ const api=(key,path,method='GET',body)=>req('/api/v1'+path,{method,headers:{auth
 try{
  cli('d1','migrations','apply','DB','--local','--persist-to',dir);
  await start();
+ assert.deepEqual(await expected(await get('/api/ready'),200,'database readiness').json(),{ok:true});
  expected(await get('/api/workspaces'),401,'unauthenticated workspace access');
  expected(await post('/auth/register',{email:'operator@example.test',password,code},'',{origin:'https://other.example'}),403,'CSRF');
  const reg=expected(await post('/auth/register',{email:'operator@example.test',password,code}),303,'registration'),cookie=reg.headers.get('set-cookie')?.split(';')[0];
@@ -68,6 +69,7 @@ try{
  let observed=false;
  for(let i=0;i<30;i++){const data=await expected(await api(key,'/monitors/'+id+'/checks'),200,'check history').json();if(data.items.some(x=>x.status==='up'&&x.code==='heartbeat_received')){observed=true;break}await new Promise(r=>setTimeout(r,250))}
  assert.ok(observed,'cron persisted heartbeat result in local D1');
+ for(const schedule of ['*/2 * * * *','*/3 * * * *','1-59/2 * * * *','*/10 * * * *'])expected(await req('/cdn-cgi/local/scheduled?cron='+encodeURIComponent(schedule)),200,'scheduled '+schedule);
  const after=await expected(await get('/status/smoke-page/status.json'),200,'updated public status').json();assert.equal(after.status,'operational');
  expected(await post('/status-pages/unpublish',{...scope,id:pageId},cookie),303,'unpublish');expected(await get('/status/smoke-page/status.json'),404,'unpublished feed');
  expected(await api(key,'/monitors/'+id+'/pause','POST'),200,'pause');expected(await req('/api/heartbeat',{method:'POST',headers:{authorization:'Bearer '+heartbeat}}),401,'revoked heartbeat');

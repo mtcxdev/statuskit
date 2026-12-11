@@ -41,7 +41,7 @@ async function issue(env:Env,id:string,expectedHash:string){
  const token=random(32),hash=await digest(token),now=Date.now();
  const results=await batch(env.DB,[
  stmt(env.DB,'DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE expires_at<=? LIMIT 100)',now),
- stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id),
+ stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?) AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id,expectedHash,id),
  stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?',hash,now+SESSION_MS,id,expectedHash)
  ]);return results[2].meta?.changes?token:null;
 }

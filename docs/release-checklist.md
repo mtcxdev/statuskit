@@ -5,14 +5,14 @@ This branch is a gated self-hosted preview, not an unrestricted hosted monitorin
 ## Required checks
 - [x] Hosted CI: dependency install, strict TypeScript, source suite, Wrangler dry-run bundle and disposable local D1 migrations all green at `13ca2dd`. [Run 48756349758](https://github.com/mtcxdev/statuskit/actions/runs/48756349758).
 - [x] Generate and review package-lock.json from hosted npm installation; CI uses npm ci. Registry and integrity metadata validated. Dependency audit is a separate CI gate.
-- [ ] Verify locked dependency CI and audit result. No permanent browser screenshot suite or artifact upload is required.
+- [x] Verified locked dependency CI and audit result at e4f08da ([run 48757653395](https://github.com/mtcxdev/statuskit/actions/runs/48757653395)); npm reported zero vulnerabilities. No permanent browser screenshot suite or artifact upload is required.
 - [x] Actual local Wrangler HTTP/cron smoke at e13df39 ([CI run 48757314222](https://github.com/mtcxdev/statuskit/actions/runs/48757314222)): signup/login/logout, CSRF, workspace creation, REST, MCP initialize, heartbeat scheduling and persistence, publication/unpublication and credential revocation.
 - [ ] Expand actual-runtime verification to workspace role changes, subscriber actions, other cron groups and populated database upgrade. Source tests already cover these features with simulated bindings.
 - [ ] Test browser layout at desktop, tablet and mobile widths, themes, keyboard navigation, overflow, PWA installation and notification permissions. Use temporary screenshots.
 - [ ] Run production-like CPU/subrequest/SQL-read/write benchmarks under the intended Cloudflare plan. Four due checks per minute is an initial bound, not a capacity guarantee. Regional probes and multiple queues increase request counts. Measure queue lag and missed check coverage; do not claim uptime for unmeasured intervals.
 - [ ] Independently review SSRF, DNS rebinding, cross-tenant permissions, revocation, CSRF, rate limits and public data redaction. Exact operator allowlists are not public DNS/IP pinning. Never enable unrestricted tenant-defined targets. Use owned, reviewed endpoints, dedicated trusted probe deployment and egress controls. Review public and console host isolation after DNS changes.
 - [ ] Configure a fresh staging account with independent secrets and dummy endpoints. Verify Cloudflare bindings, migrations, cron, probe TLS and actual providers (including push); avoid real customer messages. Backup D1 and stable encryption/auth secrets before upgrading production. Keep monitoring/alerting/push disabled until verified.
-- [ ] Review remaining feature gaps against docs/roadmap.md. At a minimum, document the absence of email verification/recovery, OAuth/TOTP, modern MCP authorization, project-specific membership, complete JSON Schema and full OpenUptime parity. Do not market as fully equivalent.
+- [x] Reviewed OpenUptime README and remaining feature gaps in docs/parity-review.md. Documented the absence of email verification/recovery, OAuth/TOTP, modern MCP authorization, project-specific membership, complete JSON Schema and full OpenUptime parity. Do not market as fully equivalent.
 - [ ] Review license and setup instructions; record exact tested commit and environments. Merge and release only after explicit owner approval and accepted residual risks.
 
 ## Local smoke commands
@@ -43,3 +43,8 @@ Remaining issues are tracked as release gates, not represented as completed.
 
 - Split cron processing into independent scheduled groups; review the new delivery cadence and verify production limits independently.
 - Added local Wrangler HTTP/cron smoke test using temporary D1 state, generated credentials and loopback only. CI passed the local request and cron smoke on e13df39.
+
+## 8C security review
+
+- Explicit optional console origin, database readiness check, direct channel mutator scope, current notification routing fence, stale-password session eviction fence and smaller incident automation batch. Source-based CSS adjustments for form widths and textareas.
+- External review, production quotas and actual visual verification are still release gates. Use Cloudflare edge rate limits for public pages, sign-in and invalid API credentials. Use a separate operator-managed probe and restricted egress. No unrestricted tenant target execution.

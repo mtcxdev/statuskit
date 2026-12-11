@@ -43,7 +43,7 @@ export async function channelPolicy(db:Database,u:string,w:string,p:string,id:st
  const empty=b.quiet_start===''&&b.quiet_end==='',start=empty?null:integer(minuteInput(b.quiet_start),0,1439),end=empty?null:integer(minuteInput(b.quiet_end),0,1439);
  const escalation=integer(b.escalation_only,0,1);
  if(!empty&&(start===null||end===null||start===end)||escalation===null)return false;
- return !!await stmt(db,"UPDATE alert_channels SET quiet_start=?,quiet_end=?,escalation_only=? WHERE id=? AND project_id=? AND "+admin+" RETURNING id",start,end,escalation,id,p,w,u).first();
+ return !!await stmt(db,"UPDATE alert_channels SET quiet_start=?,quiet_end=?,escalation_only=? WHERE id=? AND project_id IN (SELECT id FROM projects WHERE id=? AND workspace_id=?) AND "+admin+" RETURNING id",start,end,escalation,id,p,w,w,u).first();
 }
 export function quietUntil(start:number|null,end:number|null,now:number){
  if(start===null||end===null||start===end)return null;
@@ -55,7 +55,7 @@ export async function automate(db:Database,now=Date.now()){
  // Atomic INSERTs use incident counters as a durable fence. An acknowledged or
  // resolved incident stops future automation. Bounded batch prevents catch-up storms.
  const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state='down' AND n.routing_mode<>'none' AND NOT EXISTS(SELECT 1 FROM maintenance_windows mw WHERE mw.monitor_id=n.id AND mw.starts_at<=? AND mw.ends_at>?) AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
- const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at LIMIT 10",now,now,now,now);
+ const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at,i.id LIMIT 6",now,now,now,now);
  for(const {id} of candidates){
   await batch(db,[
    stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Escalation threshold reached','escalation' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?",random(),now,id,now,now,now),

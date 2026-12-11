@@ -602,3 +602,19 @@ test('expired browser endpoint can register again after session expiry',async()=
  assert.equal((await post(env,'/api/push/subscribe',{...s,endpoint:pushEndpoint},fresh)).status,200);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM push_devices').get().n,1);assert.notEqual(db.prepare('SELECT session_hash FROM push_devices').get().session_hash,old);
 });
+
+test('explicit console origin confines unrecognized hosts and invalid origin fails closed',async()=>{
+ const {env}=fixture({CONSOLE_ORIGIN:url,STATUS_DOMAINS:'{"status.example.com":"public-page"}'});
+ assert.equal((await get(env,'/login')).status,200);
+ for(const path of ['/login','/api/health','/api/ready','/mcp','/assets/app.js'])assert.equal((await handle(new Request('https://unlisted.example.com'+path),env)).status,404);
+ assert.equal((await handle(new Request('https://status.example.com/login'),env)).status,404);
+ assert.equal((await get({...env,CONSOLE_ORIGIN:'https://statuskit.test/path'},'/login')).status,503);
+});
+test('readiness checks binding, auth configuration and required schema; liveness stays cheap',async()=>{
+ const {env}=fixture();
+ const r=await get(env,'/api/ready');assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true});assert.equal(r.headers.get('cache-control'),'no-store');
+ for(const broken of [{...env,AUTH_PEPPER:''},{...env,DB:null},{...env,DB:{prepare(){throw Error('private database error')}}}]){
+  const res=await get(broken,'/api/ready');assert.equal(res.status,503);assert.deepEqual(await res.json(),{ok:false});
+ }
+ assert.equal((await get({...env,DB:null},'/api/health')).status,200);
+});

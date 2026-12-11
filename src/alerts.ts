@@ -59,15 +59,15 @@ export async function addChannel(env:Env,u:string,w:string,p:string,b:Record<str
  return !!await stmt(env.DB,"INSERT INTO alert_channels(id,project_id,name,destination) SELECT ?,id,?,? FROM projects WHERE id=? AND workspace_id=? AND "+admin+" ON CONFLICT(project_id,destination) DO NOTHING RETURNING id",random(),name,key,p,w,w,u).first();
 }
 export async function disableChannel(db:Database,u:string,w:string,p:string,id:string){
- return !!await stmt(db,"UPDATE alert_channels SET enabled=0 WHERE id=? AND project_id=? AND "+admin+" RETURNING id",id,p,w,u).first();
+ return !!await stmt(db,"UPDATE alert_channels SET enabled=0 WHERE id=? AND project_id IN (SELECT id FROM projects WHERE id=? AND workspace_id=?) AND "+admin+" RETURNING id",id,p,w,w,u).first();
 }
 export async function enableChannel(db:Database,u:string,w:string,p:string,id:string){
- return !!await stmt(db,"UPDATE alert_channels SET enabled=1 WHERE id=? AND project_id=? AND "+admin+" RETURNING id",id,p,w,u).first();
+ return !!await stmt(db,"UPDATE alert_channels SET enabled=1 WHERE id=? AND project_id IN (SELECT id FROM projects WHERE id=? AND workspace_id=?) AND "+admin+" RETURNING id",id,p,w,w,u).first();
 }
 export function channels(db:Database,u:string,w:string,p:string){return all(db,"SELECT c.id,c.name,c.destination,c.enabled,c.quiet_start,c.quiet_end,c.escalation_only FROM alert_channels c JOIN projects p ON p.id=c.project_id JOIN memberships m ON m.workspace_id=p.workspace_id WHERE p.workspace_id=? AND p.id=? AND m.user_id=? ORDER BY c.name",w,p,u)}
 export function deliveries(db:Database,u:string,w:string,p:string){return all(db,"SELECT d.id,d.status,d.attempts,d.last_code,d.due_at,c.name AS channel,CASE WHEN e.event_category='' THEN e.kind ELSE e.event_category END AS kind FROM alert_deliveries d JOIN alert_channels c ON c.id=d.channel_id JOIN projects p ON p.id=c.project_id JOIN memberships m ON m.workspace_id=p.workspace_id JOIN incident_events e ON e.id=d.event_id WHERE p.workspace_id=? AND p.id=? AND m.user_id=? ORDER BY d.due_at DESC LIMIT 100",w,p,u)}
 interface Job {id:string;event_id:string;channel_id:string;attempts:number;lease_id:string}
-export interface Payload {destination:string;enabled:number;kind:string;resolved_at:number|null;acknowledged_at:number|null;quiet_start:number|null;quiet_end:number|null;created_at:number;incident_id:string;monitor_name:string;reason:string;project_id:string;objective?:{target_bps:number;up:number;down:number;unknown:number}}
+export interface Payload {route_allowed?:number;destination:string;enabled:number;kind:string;resolved_at:number|null;acknowledged_at:number|null;quiet_start:number|null;quiet_end:number|null;created_at:number;incident_id:string;monitor_name:string;reason:string;project_id:string;objective?:{target_bps:number;up:number;down:number;unknown:number}}
 export const MAX_ATTEMPTS=5;
 export async function claimAlerts(db:Database,now:number){
  // Expired final attempts cannot remain permanently stuck.
@@ -80,9 +80,10 @@ export async function finalizeAlert(db:Database,j:Job,status:'sent'|'failed'|'pe
  return run(db,"UPDATE alert_deliveries SET status=?,last_code=?,due_at=?,lease_id=NULL,lease_until=NULL WHERE id=? AND lease_id=? AND status='sending' AND lease_until>?",status,code,status==='pending'?now+delay:now,j.id,j.lease_id,now);
 }
 export async function deliver(env:Env,j:Job,fetcher:typeof fetch=fetch){
- const p=await stmt(env.DB,"SELECT c.destination,c.enabled,c.quiet_start,c.quiet_end,CASE WHEN e.event_category='' THEN e.kind ELSE e.event_category END AS kind,i.resolved_at,i.acknowledged_at,e.created_at,i.id AS incident_id,n.name AS monitor_name,i.reason,n.project_id FROM alert_deliveries d JOIN alert_channels c ON c.id=d.channel_id JOIN incident_events e ON e.id=d.event_id JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id AND n.project_id=c.project_id WHERE d.id=? AND d.lease_id=? AND d.status='sending' AND d.lease_until>?",j.id,j.lease_id,Date.now()).first<Payload>();
+ const p=await stmt(env.DB,"SELECT c.destination,c.enabled,c.quiet_start,c.quiet_end,CASE WHEN e.event_category='' THEN e.kind ELSE e.event_category END AS kind,i.resolved_at,i.acknowledged_at,e.created_at,i.id AS incident_id,n.name AS monitor_name,i.reason,n.project_id,CASE WHEN e.kind='resolved' THEN 1 WHEN n.routing_mode='none' THEN 0 WHEN e.event_category='escalation' THEN c.escalation_only WHEN c.escalation_only=1 THEN 0 WHEN n.routing_mode='all' OR EXISTS(SELECT 1 FROM monitor_channels mc WHERE mc.monitor_id=n.id AND mc.channel_id=c.id) THEN 1 ELSE 0 END AS route_allowed FROM alert_deliveries d JOIN alert_channels c ON c.id=d.channel_id JOIN incident_events e ON e.id=d.event_id JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id AND n.project_id=c.project_id WHERE d.id=? AND d.lease_id=? AND d.status='sending' AND d.lease_until>?",j.id,j.lease_id,Date.now()).first<Payload>();
  if(!p)return;
  if((p.kind==='reminder'||p.kind==='escalation')&&(p.resolved_at!==null||p.acknowledged_at!==null)){await finalizeAlert(env.DB,j,'cancelled','incident_no_longer_unacknowledged',Date.now());return}
+ if(p.route_allowed===0){await finalizeAlert(env.DB,j,'cancelled','routing_changed',Date.now());return}
  if(!p.enabled){await finalizeAlert(env.DB,j,'cancelled','channel_disabled',Date.now());return}
  const quiet=quietUntil(p.quiet_start,p.quiet_end,Date.now());
  if(quiet!==null){await run(env.DB,"UPDATE alert_deliveries SET status='pending',attempts=MAX(0,attempts-1),due_at=?,lease_id=NULL,lease_until=NULL,last_code='quiet_hours' WHERE id=? AND lease_id=? AND status='sending' AND lease_until>?",quiet,j.id,j.lease_id,Date.now());return}

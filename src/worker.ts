@@ -20,7 +20,7 @@ import {incidents,incidentAction,timeline,policy,policies,maintenance,windows,ca
 import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,destinations} from './alerts.ts';
 import {hourly} from './rollups.ts';
 import {approved,activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
-import {type Env,run} from './db.ts';
+import {type Env,run,stmt} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
 import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
@@ -51,6 +51,11 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  const domains=domainMap(env);
  if(!domains)return respond('Invalid status domain configuration',503,'text/plain; charset=utf-8');
  const mapped=domains[url.hostname.toLowerCase().replace(/\.$/,'')];
+ if(env.CONSOLE_ORIGIN){
+  let consoleOrigin:string;
+  try{const u=new URL(env.CONSOLE_ORIGIN);if(u.protocol!=='https:'||u.origin!==env.CONSOLE_ORIGIN||u.username||u.password)throw Error();consoleOrigin=u.origin}catch{return respond('Invalid console origin configuration',503,'text/plain; charset=utf-8')}
+  if(!mapped&&url.origin!==consoleOrigin)return respond('Not found',404,'text/plain; charset=utf-8');
+ }
  if(mapped){
   const root='/status/'+mapped;
   if(path==='/')path=root;
@@ -65,6 +70,14 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
  if(method==='GET'&&path==='/assets/status.css')return respond(publicCss,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
+ if(method==='GET'&&path==='/api/ready'){
+  if(!configured(env)||!env.DB)return json({ok:false},503);
+  try{
+   // Check binding and expected schema columns without reading or exposing tenant records.
+   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1)) AS ready").first();
+   return json({ok:true});
+  }catch{return json({ok:false},503)}
+ }
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
   if(path==='/mcp')return await mcpServer(req,env,input);

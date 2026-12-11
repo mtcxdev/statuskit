@@ -57,3 +57,27 @@ const providerConfigs=[
 ];
 for(const [kind,fields,prefix,response] of providerConfigs)test('provider payload '+kind,async()=>{const f=fixture();f.env.ALERT_DESTINATIONS=JSON.stringify({ops:{kind,project_id:f.p,...fields}});await opened(f);const [j]=await claimAlerts(f.DB,Date.now()+100);await deliver(f.env,j,async(u,i)=>{assert.ok(u.startsWith(prefix));assert.equal(i.redirect,'manual');const b=JSON.parse(i.body);assert.ok(!JSON.stringify(b).includes('https://example.com/'));if(kind==='telegram')assert.equal(b.chat_id,'-1234');if(kind==='teams')assert.equal(b.attachments[0].content.type,'AdaptiveCard');if(kind==='ntfy')assert.equal(b.topic,'ops');if(kind==='pagerduty')assert.equal(b.event_action,'trigger');if(kind==='lark')assert.equal(b.msg_type,'text');if(kind==='email')assert.deepEqual(b.to,['team@example.com']);return Response.json(response)});assert.equal(f.db.prepare('SELECT status FROM alert_deliveries').get().status,'sent')});
 test('provider application rejection is not marked sent',async()=>{const f=fixture();f.env.ALERT_DESTINATIONS=JSON.stringify({ops:{kind:'telegram',token:'123456:abcdefghijklmnopqrstuv',chat_id:'123',project_id:f.p}});await opened(f);const [j]=await claimAlerts(f.DB,Date.now()+100);await deliver(f.env,j,async()=>Response.json({ok:false}));assert.equal(f.db.prepare('SELECT last_code FROM alert_deliveries').get().last_code,'provider_rejected')});
+
+test('queued opening is cancelled after routing disabled',async()=>{
+ const f=fixture();await opened(f);
+ assert.equal(await route(f.DB,f.u,f.w,f.p,f.m,{mode:'none',reminder:0,escalation:0}),true);
+ const [j]=await claimAlerts(f.DB,Date.now()+100);let called=0;
+ await deliver(f.env,j,async()=>{called++;return new Response(null,{status:204})});
+ assert.equal(called,0);assert.equal(f.db.prepare('SELECT last_code FROM alert_deliveries').get().last_code,'routing_changed');
+});
+test('queued normal alert cannot use a newly escalation-only channel',async()=>{
+ const f=fixture();await opened(f);
+ const c=f.db.prepare('SELECT id FROM alert_channels').get().id;
+ assert.equal(await channelPolicy(f.DB,f.u,f.w,f.p,c,{quiet_start:'',quiet_end:'',escalation_only:1}),true);
+ const [j]=await claimAlerts(f.DB,Date.now()+100);let called=0;
+ await deliver(f.env,j,async()=>{called++;return new Response(null,{status:204})});
+ assert.equal(called,0);assert.equal(f.db.prepare('SELECT last_code FROM alert_deliveries').get().last_code,'routing_changed');
+});
+test('channel mutators reject mismatched workspace/project pair even without route guard',async()=>{
+ const f=fixture();await opened(f);const c=f.db.prepare('SELECT id FROM alert_channels').get().id;
+ const foreign=id(99);f.db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(foreign,'Foreign',f.u,now);f.db.prepare("INSERT INTO memberships VALUES (?,?,'owner')").run(foreign,f.u);
+ assert.equal(await disableChannel(f.DB,f.u,foreign,f.p,c),false);
+ const {enableChannel}=await import('../src/alerts.ts');assert.equal(await enableChannel(f.DB,f.u,foreign,f.p,c),false);
+ assert.equal(await channelPolicy(f.DB,f.u,foreign,f.p,c,{quiet_start:'',quiet_end:'',escalation_only:1}),false);
+ assert.equal(f.db.prepare('SELECT escalation_only FROM alert_channels').get().escalation_only,0);
+});

@@ -618,3 +618,5 @@ test('readiness checks binding, auth configuration and required schema; liveness
  }
  assert.equal((await get({...env,DB:null},'/api/health')).status,200);
 });
+
+test('HTML referrer policy retains origin for same-origin browser form POST without exposing paths',async()=>{const {env}=fixture();const r=await get(env,'/login');assert.equal(r.headers.get('referrer-policy'),'strict-origin');assert.match(r.headers.get('content-security-policy'),/form-action 'self'/);assert.equal((await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD},'',{origin:'null'})).status,403)});

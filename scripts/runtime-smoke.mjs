@@ -80,7 +80,7 @@ try{
    const page=await ctx.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    await page.goto(origin+'/login');await page.locator('input[name=email]').fill('operator@example.test');await page.locator('input[name=password]').fill(password);
-   await Promise.all([page.waitForURL(/\/overview/),page.locator('button[type=submit]').click()]);
+   const [loginResponse]=await Promise.all([page.waitForResponse(r=>r.url()===origin+'/auth/login'),page.locator('button[type=submit]').click()]);assert.equal(loginResponse.status(),303,'browser login response');await page.waitForURL(/\/overview/);
    await page.goto(origin+'/overview'+qs);await page.locator('main.main').waitFor();
    const capture=async(name,path,width,height,dark=false)=>{
     await page.setViewportSize({width,height});

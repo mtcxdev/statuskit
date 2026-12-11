@@ -24,7 +24,7 @@ import {type Env,run,stmt} from './db.ts';
 import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
 import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
-const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
+const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin','x-frame-options':'DENY'};
 const respond=(body:string|null,status=200,type='text/html; charset=utf-8',extra:Record<string,string>={})=>new Response(body,{status,headers:{...headers,'content-type':type,...extra}});
 const json=(body:unknown,status=200)=>respond(JSON.stringify(body),status,'application/json; charset=utf-8');
 const redirect=(path:string,extra:Record<string,string>={})=>respond(null,303,'text/plain',{'location':path,...extra});

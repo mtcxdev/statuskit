@@ -26,3 +26,5 @@ Notification baseline: Slack, Discord, Teams, Telegram, Lark/Feishu, ntfy, Pager
 10C-1 initial CI: 355 tests passed; stricter match-mode validation added afterward. Live DNS/browser and MCP schema-drift work pending.
 
 10C-2: opt-in MCP capability requirements and structural schema fingerprints, explicit baseline management, bounded legacy tools/list inventory, scoped REST/UI and lease-fenced latest observation. Modern tool inventory, detailed diffs, remote auth and live protocol validation remain pending.
+
+10C-2 verification: [CI run 48774681108](https://github.com/mtcxdev/statuskit/actions/runs/48774681108) at `f13642b` passed 364/364 source tests (355 previous plus nine MCP policy/inventory/persistence tests), strict TypeScript, locked dependency audit (zero reported vulnerabilities), Worker dry-run bundle, all 19 disposable local D1 migrations, existing local HTTP/cron smoke and environment placeholder generation. MCP tests use mocked legacy/modern provider responses, WebCrypto and SQLite/simulated bindings. Real server interoperability, browser policy editing, actual remote auth and production review remain unverified. No deployment.

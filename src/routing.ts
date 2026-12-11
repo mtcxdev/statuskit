@@ -33,8 +33,24 @@ export async function route(db:Database,u:string,w:string,p:string,id:string,b:R
  ]);
  return !!result[0].meta?.changes;
 }
+export interface EscalationTier {delay:number;channel:string}
+export async function escalationPlan(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>){
+ const tiers:EscalationTier[]=[];
+ let gap=false;
+ for(let n=1;n<=3;n++){
+  const delay=integer(b['delay_'+n]??0,0,1440),channel=b['channel_'+n]??'';
+  if(delay===null||typeof channel!=='string')return false;
+  if(delay===0&&channel===''){gap=true;continue}
+  if(gap||delay<5||!idValid(channel))return false;
+  tiers.push({delay,channel});
+ }
+ // An open incident keeps its original tier sequence; membership and every
+ // channel's project relationship are verified in the same atomic update.
+ const plan=JSON.stringify(tiers);
+ return !!await stmt(db,"UPDATE monitors SET escalation_plan=? WHERE id=? AND workspace_id=? AND project_id=? AND "+admin+" AND NOT EXISTS(SELECT 1 FROM incidents WHERE monitor_id=monitors.id AND resolved_at IS NULL) AND NOT EXISTS(SELECT 1 FROM json_each(?) t WHERE NOT EXISTS(SELECT 1 FROM alert_channels c WHERE c.id=json_extract(t.value,'$.channel') AND c.project_id=monitors.project_id AND c.enabled=1)) RETURNING id",plan,id,w,p,w,u,plan).first();
+}
 export function routes(db:Database,u:string,w:string,p:string){
- return all(db,"SELECT n.id,n.name,n.routing_mode,n.reminder_minutes,n.escalation_minutes,COALESCE((SELECT group_concat(channel_id,',') FROM monitor_channels WHERE monitor_id=n.id),'') AS channels FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u);
+ return all(db,"SELECT n.id,n.name,n.routing_mode,n.reminder_minutes,n.escalation_minutes,n.escalation_plan,COALESCE((SELECT group_concat(channel_id,',') FROM monitor_channels WHERE monitor_id=n.id),'') AS channels FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u);
 }
 export function minuteInput(v:unknown){
  if(typeof v==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)){const [h,m]=v.split(':').map(Number);return h*60+m}
@@ -56,11 +72,16 @@ export async function automate(db:Database,now=Date.now()){
  // Atomic INSERTs use incident counters as a durable fence. An acknowledged or
  // resolved incident stops future automation. Bounded batch prevents catch-up storms.
  const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state IN ('down','degraded') AND n.routing_mode<>'none' AND NOT "+activeMaintenance("n.id","?")+" AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
- const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at,i.id LIMIT 6",now,now,now);
+ // Stage delays are relative to the last recorded stage, not delivery success.
+ const stage="COALESCE((SELECT MAX(e.escalation_stage) FROM incident_events e WHERE e.incident_id=i.id AND e.escalation_stage>0),0)";
+ const tier="json_extract(n.escalation_plan,'$['||"+stage+"||'].delay')";
+ const tierDue="("+stage+"<json_array_length(n.escalation_plan) AND MAX(i.opened_at,COALESCE((SELECT MAX(e.created_at) FROM incident_events e WHERE e.incident_id=i.id AND e.escalation_stage>0),0))+"+tier+"*60000<=?)";
+ const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_plan='[]' AND n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR "+tierDue+" OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at,i.id LIMIT 6",now,now,now,now);
  for(const {id} of candidates){
   await batch(db,[
-   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Escalation threshold reached','escalation' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?",random(),now,id,now,now),
-   stmt(db,"UPDATE incidents SET escalation_sent=1 WHERE id=? AND EXISTS(SELECT 1 FROM incident_events WHERE incident_id=? AND event_category='escalation')",id,id),
+   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Escalation threshold reached','escalation' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.escalation_plan='[]' AND n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?",random(),now,id,now,now),
+   stmt(db,"UPDATE incidents SET escalation_sent=1 WHERE id=? AND EXISTS(SELECT 1 FROM incident_events WHERE incident_id=? AND event_category='escalation' AND escalation_stage=0)",id,id),
+   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category,escalation_stage) SELECT ?,i.id,'note',?,'Escalation tier '||("+stage+"+1),'escalation',"+stage+"+1 FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND "+tierDue,random(),now,id,now,now),
    stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Unacknowledged incident reminder','reminder' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?",random(),now,id,now,now),
    stmt(db,"UPDATE incidents SET reminder_count=(SELECT COUNT(*) FROM incident_events WHERE incident_id=? AND event_category='reminder') WHERE id=?",id,id)
   ]);

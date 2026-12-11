@@ -23,7 +23,7 @@ import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanI
 import {sessions,revokeSessions,changePassword} from './account.ts';
 import {rangeOf,filterOf,paginate,projectHours,incidentCount} from './analytics.ts';
 import {editMonitor,renameScope} from './manage.ts';
-import {assign,members,route,routes,channelPolicy} from './routing.ts';
+import {assign,members,route,routes,channelPolicy,escalationPlan} from './routing.ts';
 import {incidents,incidentAction,timeline,policy,policies,maintenance,windows,cancelMaintenance} from './incidents.ts';
 import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,destinations} from './alerts.ts';
 import {hourly} from './rollups.ts';
@@ -257,6 +257,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
      if(!canManage(project.role))return error('Forbidden',403);
      back='alerting';
      if(action==='routing'&&idValid(id))ok=await route(env.DB,user.id,w,p,id,b);
+     else if(action==='escalation-plan'&&idValid(id))ok=await escalationPlan(env.DB,user.id,w,p,id,b);
      else if(action==='policy'&&idValid(id))ok=await channelPolicy(env.DB,user.id,w,p,id,b);
      else if(action==='create')ok=await addChannel(env,user.id,w,p,b);
      else if(action==='disable'&&idValid(id))ok=await disableChannel(env.DB,user.id,w,p,id);

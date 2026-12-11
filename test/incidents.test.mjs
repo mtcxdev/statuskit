@@ -8,7 +8,7 @@ import {addChannel,destination,destinations,claimAlerts,deliver,finalizeAlert,al
 const now=Date.now(),id=n=>String(n).padStart(32,'0');
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql','0020_recurring_maintenance.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql','0020_recurring_maintenance.sql','0021_escalation_tiers.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const u=id(1),w=id(2),p=id(3),m=id(4),parent=id(5),other=id(6);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(u,'a@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'W',u,now);
@@ -117,4 +117,67 @@ test('series cap counts future repeats after initial occurrence expires',async()
  const f=fixture(),day=86400000;
  for(let n=0;n<20;n++)assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:now,ends_at:now+1000,repeat_days:1,repeat_until:now+3*day+1000,reason:'daily'},now),true);
  assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:now+day,ends_at:now+day+1000,reason:'one-off'},now+day),false);
+});
+
+test('three explicit escalation tiers route once each, with relative delays and no legacy broadcast',async()=>{
+ const f=fixture(),{escalationPlan}=await import('../src/routing.ts');
+ for(const key of ['ops','slack','discord'])await addChannel(f.env,f.u,f.w,f.p,{name:key,destination:key});
+ const channel=key=>f.db.prepare('SELECT id FROM alert_channels WHERE destination=?').get(key).id;
+ await channelPolicy(f.DB,f.u,f.w,f.p,channel('slack'),{quiet_start:'',quiet_end:'',escalation_only:1});
+ await route(f.DB,f.u,f.w,f.p,f.m,{mode:'selected',channels:channel('ops'),reminder:0,escalation:5});
+ const plan={delay_1:5,channel_1:channel('ops'),delay_2:10,channel_2:channel('slack'),delay_3:15,channel_3:channel('discord')};
+ assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,plan),true);
+ f.observe('down');f.observe('down');const i=f.list()[0],first=i.opened_at+300000;
+ const tiers=()=>f.db.prepare("SELECT e.escalation_stage,c.destination FROM incident_events e JOIN alert_deliveries d ON d.event_id=e.id JOIN alert_channels c ON c.id=d.channel_id WHERE e.event_category='escalation' ORDER BY e.escalation_stage").all().map(x=>[x.escalation_stage,x.destination]);
+ assert.equal(await automate(f.DB,first-1),0);
+ await automate(f.DB,first);await automate(f.DB,first);assert.deepEqual(tiers(),[[1,'ops']]);
+ const second=first+600000+10000;await automate(f.DB,second);
+ await automate(f.DB,second+899999);assert.deepEqual(tiers(),[[1,'ops'],[2,'slack']]);
+ await automate(f.DB,second+900000);await automate(f.DB,second+900000);assert.deepEqual(tiers(),[[1,'ops'],[2,'slack'],[3,'discord']]);
+ assert.equal(f.list()[0].escalation_sent,0);
+ f.observe('up');f.observe('up');assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM alert_deliveries d JOIN incident_events e ON e.id=d.event_id WHERE e.kind='resolved'").get().n,3);
+});
+test('tier configuration validates contiguous delays, project membership, enabled channels and open incident freeze',async()=>{
+ const f=fixture(),{escalationPlan}=await import('../src/routing.ts');
+ await addChannel(f.env,f.u,f.w,f.p,{name:'Ops',destination:'ops'});
+ const c=f.db.prepare('SELECT id FROM alert_channels').get().id,plan={delay_1:5,channel_1:c};
+ for(const patch of [{delay_1:4},{delay_1:1441},{channel_1:id(99)},{delay_2:5},{delay_3:5,channel_3:c},{delay_1:0}])assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{...plan,...patch}),false);
+ assert.equal(await escalationPlan(f.DB,'outsider',f.w,f.p,f.m,plan),false);
+ const foreign=id(90);f.db.prepare('INSERT INTO projects VALUES (?,?,?,?)').run(foreign,f.w,'Foreign',now);
+ f.db.prepare('INSERT INTO alert_channels(id,project_id,name,destination) VALUES (?,?,?,?)').run(id(91),foreign,'Foreign','foreign');
+ assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{delay_1:5,channel_1:id(91)}),false);
+ await disableChannel(f.DB,f.u,f.w,f.p,c);assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,plan),false);
+ const {enableChannel}=await import('../src/alerts.ts');await enableChannel(f.DB,f.u,f.w,f.p,c);
+ assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,plan),true);
+ f.observe('down');f.observe('down');assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{}),false);
+ f.observe('up');f.observe('up');assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{}),true);
+});
+test('explicit tier delivery allows a normal channel outside normal routing, stops on acknowledgement',async()=>{
+ const f=fixture(),{escalationPlan}=await import('../src/routing.ts');
+ for(const key of ['ops','slack'])await addChannel(f.env,f.u,f.w,f.p,{name:key,destination:key});
+ const channel=key=>f.db.prepare('SELECT id FROM alert_channels WHERE destination=?').get(key).id;
+ await route(f.DB,f.u,f.w,f.p,f.m,{mode:'selected',channels:channel('ops'),reminder:0,escalation:0});
+ await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{delay_1:5,channel_1:channel('slack'),delay_2:5,channel_2:channel('slack')});
+ f.observe('down',f.m,now-900000);f.observe('down',f.m,now-899999);
+ const t=Date.now();await automate(f.DB,t-300000);
+ const jobs=await claimAlerts(f.DB,t);const j=jobs.find(j=>j.channel_id===channel('slack'));assert.ok(j);
+ let called=0;await deliver(f.env,j,async()=>{called++;return Response.json({ok:true})});assert.equal(called,1);
+ await automate(f.DB,t);const [next]=await claimAlerts(f.DB,t+1);assert.ok(next);
+ await incidentAction(f.DB,f.u,f.w,f.p,f.list()[0].id,'acknowledge',{},t+2);
+ await deliver(f.env,next,async()=>{throw Error('acknowledged tier must not send')});
+ assert.equal(f.db.prepare('SELECT status FROM alert_deliveries WHERE id=?').get(next.id).status,'cancelled');
+ assert.equal(await automate(f.DB,t+900000),0);
+});
+test('explicit tiers respect maintenance and resume one tier at a time',async()=>{
+ const f=fixture(),{escalationPlan}=await import('../src/routing.ts');
+ await addChannel(f.env,f.u,f.w,f.p,{name:'Ops',destination:'ops'});
+ const c=f.db.prepare('SELECT id FROM alert_channels').get().id;
+ assert.equal(await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{delay_1:5,channel_1:c,delay_2:5,channel_2:c}),true);
+ f.observe('down');f.observe('down');
+ const start=now+60000,end=now+120000,day=86400000;
+ await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:start,ends_at:end,repeat_days:1,repeat_until:end+2*day,reason:'daily'},now);
+ assert.equal(await automate(f.DB,start+day),0);
+ await automate(f.DB,end+day);await automate(f.DB,end+day);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM incident_events WHERE escalation_stage>0').get().n,1);
+ await automate(f.DB,end+day+300000);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM incident_events WHERE escalation_stage>0').get().n,2);
 });

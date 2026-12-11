@@ -9,7 +9,7 @@ const target='https://example.com/health',now=Date.now();
 const settings={MONITORING_ENABLED:'true',HTTP_TARGETS:JSON.stringify([target])};
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0011_advanced_monitoring.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0011_advanced_monitoring.sql','0017_slow_response.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const user='a'.repeat(32),w='b'.repeat(32),p='c'.repeat(32);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(user,'owner@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'Workspace',user,now);
@@ -52,3 +52,30 @@ test('heartbeat credentials hashed, pause revokes, activation rotates',async()=>
 test('heartbeat public HTTP route accepts token, not browser session',async()=>{const f=fixture(),id=f.add('heartbeat','draft'),a=await activate(f.DB,f.env,f.user,f.w,f.p,id,'');assert.equal((await handle(new Request('https://statuskit.test/api/heartbeat',{method:'POST',headers:{authorization:'Bearer '+a.token}}),f.env)).status,204);assert.equal((await handle(new Request('https://statuskit.test/api/heartbeat',{method:'POST'}),f.env)).status,401)});
 test('activation and history are membership scoped',async()=>{const f=fixture(),id=f.add('http','draft');assert.equal(await activate(f.DB,f.env,'outsider',f.w,f.p,id,''),null);await activate(f.DB,f.env,f.user,f.w,f.p,id,'');await tick(f.env,good);assert.equal((await history(f.DB,'outsider',f.w,f.p,id)).length,0);assert.equal((await history(f.DB,f.user,f.w,f.p,id)).length,1);assert.equal((await summary(f.DB,'outsider',f.w,f.p)).total,0)});
 test('history retention and observed statistics exclude unknown latency',async()=>{const f=fixture(),id=f.add();const insert=f.db.prepare('INSERT INTO check_results (monitor_id,slot,checked_at,status,latency_ms,code) VALUES (?,?,?,?,?,?)');for(let i=0;i<505;i++)insert.run(id,i,now,'up',10,'ok');insert.run(id,505,now,'unknown',99,'unknown');insert.run(id,506,now,'down',100,'failure');assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM check_results').get().n,500);assert.equal((await history(f.DB,f.user,f.w,f.p,id)).length,100);const s=await summary(f.DB,f.user,f.w,f.p);assert.equal(s.up,498);assert.equal(s.down,1);assert.equal(s.unknown,1);assert.equal(s.mean_ms,10)});
+
+test('slow HTTP responses degrade health, trigger incidents, retain successful rollups and recover',async()=>{
+ const f=fixture(),id=f.add();
+ f.db.prepare("UPDATE monitors SET slow_ms=100,failure_threshold=2,recovery_threshold=2 WHERE id=?").run(id);
+ async function observe(latency,status='up'){
+  f.db.prepare("UPDATE monitors SET next_check_at=? WHERE id=?").run(Date.now()-1,id);
+  const [m]=await claim(f.DB,Date.now());
+  await finish(f.DB,m,{status,latency_ms:latency,code:'http_200'},Date.now());
+ }
+ await observe(101);assert.equal(f.db.prepare('SELECT state FROM monitors').get().state,'degraded');assert.equal(f.db.prepare('SELECT COUNT(*) n FROM incidents').get().n,0);
+ await new Promise(r=>setTimeout(r,5));await observe(110);
+ assert.equal(f.db.prepare('SELECT reason FROM incidents').get().reason,'slow_response');
+ assert.equal(f.db.prepare('SELECT SUM(up_count) n FROM check_hourly').get().n,2);assert.equal(f.db.prepare('SELECT SUM(down_count) n FROM check_hourly').get().n,0);
+ await new Promise(r=>setTimeout(r,5));await observe(100);
+ assert.equal(f.db.prepare('SELECT resolved_at FROM incidents').get().resolved_at,null);
+ await new Promise(r=>setTimeout(r,5));await observe(99);
+ assert.ok(f.db.prepare('SELECT resolved_at FROM incidents').get().resolved_at);
+ assert.equal(f.db.prepare('SELECT state FROM monitors').get().state,'up');
+});
+test('latency threshold never changes failure or unknown results, non-HTTP or unmeasured checks',async()=>{
+ const {classifyLatency}=await import('../src/checks.ts');const m=monitor({slow_ms:100});
+ const result={status:'up',latency_ms:101,code:'http_200'};
+ assert.equal(classifyLatency(m,result).code,'slow_response');
+ for(const r of [{...result,status:'down'},{...result,status:'unknown'},{...result,latency_ms:null},{...result,latency_ms:100}])assert.deepEqual(classifyLatency(m,r),r);
+ assert.deepEqual(classifyLatency({...m,type:'dns'},result),result);
+ assert.deepEqual(classifyLatency({...m,slow_ms:null},result),result);
+});

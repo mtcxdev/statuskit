@@ -5,7 +5,7 @@ export async function editMonitor(db:Database,u:string,w:string,p:string,id:stri
  if(!name||!v)return false;
  // Editing configuration after activation is intentionally restricted:
  // historical observations must not be relabeled as another service.
- const r=await stmt(db,"UPDATE monitors SET name=?,interval_seconds=?,timeout_ms=? WHERE id=? AND workspace_id=? AND project_id=? AND state IN ('draft','paused') AND type=? AND target=? AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",name,v.interval,v.timeout,id,w,p,v.type,v.target,w,u).first();
+ const r=await stmt(db,"UPDATE monitors SET name=?,interval_seconds=?,timeout_ms=? WHERE id=? AND workspace_id=? AND project_id=? AND state IN ('draft','paused') AND type=? AND target=? AND (slow_ms IS NULL OR slow_ms<?) AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",name,v.interval,v.timeout,id,w,p,v.type,v.target,v.timeout,w,u).first();
  return !!r;
 }
 export async function renameScope(db:Database,u:string,w:string,p:string,kind:string,value:unknown){

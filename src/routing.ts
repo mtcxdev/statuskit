@@ -54,7 +54,7 @@ export function quietUntil(start:number|null,end:number|null,now:number){
 export async function automate(db:Database,now=Date.now()){
  // Atomic INSERTs use incident counters as a durable fence. An acknowledged or
  // resolved incident stops future automation. Bounded batch prevents catch-up storms.
- const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state='down' AND n.routing_mode<>'none' AND NOT EXISTS(SELECT 1 FROM maintenance_windows mw WHERE mw.monitor_id=n.id AND mw.starts_at<=? AND mw.ends_at>?) AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
+ const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state IN ('down','degraded') AND n.routing_mode<>'none' AND NOT EXISTS(SELECT 1 FROM maintenance_windows mw WHERE mw.monitor_id=n.id AND mw.starts_at<=? AND mw.ends_at>?) AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
  const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at,i.id LIMIT 6",now,now,now,now);
  for(const {id} of candidates){
   await batch(db,[

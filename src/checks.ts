@@ -8,7 +8,7 @@ export const activeTypes=['http','dns','heartbeat','evm','solana','domain','mcp'
 export const enabled=(env:Env)=>env.MONITORING_ENABLED==='true';
 export const GRACE_MS=60000,MAX_PER_TICK=4,LEASE_MS=120000,MAX_RESPONSE=65536;
 export type CheckResult={status:'up'|'down'|'unknown';latency_ms:number|null;code:string;regions?:{id:string;status:'up'|'down'|'unknown';latency_ms:number|null;code:string}[]};
-export interface ScheduledMonitor {id:string;type:string;target:string;interval_seconds:number;timeout_ms:number;keyword:string;http_plan?:string;next_check_at:number;lease_id:string;heartbeat_at:number|null}
+export interface ScheduledMonitor {id:string;type:string;target:string;interval_seconds:number;timeout_ms:number;keyword:string;http_plan?:string;slow_ms?:number|null;next_check_at:number;lease_id:string;heartbeat_at:number|null}
 type Fetcher=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
 const result=(status:CheckResult['status'],code:string,latency_ms:number|null=null):CheckResult=>({status,code,latency_ms});
 export function dnsName(value:string){
@@ -105,16 +105,22 @@ export async function heartbeat(req:Request,env:Env){
 }
 export async function claim(db:Database,now:number,limit=MAX_PER_TICK){
  const lease=random();
- return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl','postgres','mysql','mcp') ORDER BY next_check_at,id LIMIT ?) RETURNING id,type,target,interval_seconds,timeout_ms,keyword,http_plan,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
+ return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl','postgres','mysql','mcp') ORDER BY next_check_at,id LIMIT ?) RETURNING id,type,target,interval_seconds,timeout_ms,keyword,http_plan,slow_ms,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
+}
+export function classifyLatency(m:ScheduledMonitor,r:CheckResult):CheckResult{
+ // Successful but slow observations remain successful for availability/SLO.
+ return m.type==='http'&&m.slow_ms!=null&&r.status==='up'&&r.latency_ms!==null&&r.latency_ms>m.slow_ms?{...r,code:'slow_response'}:r;
 }
 export async function finish(db:Database,m:ScheduledMonitor,r:CheckResult,now:number){
+ r=classifyLatency(m,r);
+ const state=r.status==='up'&&r.code==='slow_response'?'degraded':r.status;
  // Fence writes by lease, slot and current state. Pausing invalidates the lease.
  // A crashed worker may repeat a probe after expiry, but cannot duplicate results.
  const next=now+m.interval_seconds*1000;
  const guard="id=? AND lease_id=? AND next_check_at=? AND lease_until>? AND state IN ('unknown','up','down','degraded')";
  await batch(db,[
   stmt(db,"INSERT INTO check_results (monitor_id,slot,checked_at,status,latency_ms,code,regions) SELECT id,?,?,?,?,?,? FROM monitors WHERE "+guard+" ON CONFLICT(monitor_id,slot) DO NOTHING",m.next_check_at,now,r.status,r.latency_ms,r.code,JSON.stringify(r.regions??[]),m.id,m.lease_id,m.next_check_at,now),
-  stmt(db,"UPDATE monitors SET state=?,next_check_at=?,lease_id=NULL,lease_until=NULL WHERE "+guard,r.status,next,m.id,m.lease_id,m.next_check_at,now)
+  stmt(db,"UPDATE monitors SET state=?,next_check_at=?,lease_id=NULL,lease_until=NULL WHERE "+guard,state,next,m.id,m.lease_id,m.next_check_at,now)
  ]);
 }
 export async function tick(env:Env,fetcher:Fetcher=fetch,now=Date.now()){

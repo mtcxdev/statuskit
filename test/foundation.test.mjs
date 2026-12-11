@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -859,4 +859,19 @@ test('registration and new authenticator enrollment can be disabled independentl
  const {env}=fixture({...factorEnv,TOTP_ENROLLMENT_ENABLED:'false'}),c=await register(env);
  assert.equal((await post(env,'/account/totp/start',{password:PASSWORD},c)).status,400);
  env.SIGNUP_ENABLED='false';assert.equal((await post(env,'/auth/register',{email:'b@example.test',password:PASSWORD,code:CODE})).status,400);
+});
+
+test('slow response configuration is scoped, bounded and editable only while inactive',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true',HTTP_TARGETS:'["https://example.com/health"]'}),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s),read=await apiKey(env,c,s,'read');
+ const id=(await (await apiRequest(env,k,'/monitors','POST',{name:'API',type:'http',target:'https://example.com/health',timeout_ms:1000})).json()).id,path='/monitors/'+id;
+ for(const v of [99,1000,1001,100.5,'bad'])assert.equal((await apiRequest(env,k,path+'/slow','POST',{slow_ms:v})).status,409);
+ assert.equal((await apiRequest(env,read,path+'/slow','POST',{slow_ms:500})).status,403);
+ assert.equal((await apiRequest(env,k,path+'/slow','POST',{slow_ms:500})).status,200);
+ assert.deepEqual(await (await apiRequest(env,read,path+'/slow')).json(),{slow_ms:500});
+ assert.match(await (await get(env,'/checks'+qs(s)+'&id='+id,c)).text(),/Slow response threshold/);
+ assert.equal((await apiRequest(env,k,path+'/activate','POST',{})).status,200);
+ assert.equal((await apiRequest(env,k,path+'/slow','POST',{slow_ms:null})).status,409);
+ assert.equal((await apiRequest(env,k,path+'/pause','POST')).status,200);
+ assert.equal((await apiRequest(env,k,path+'/slow','POST',{slow_ms:null})).status,200);
+ assert.equal(db.prepare('SELECT slow_ms FROM monitors').get().slow_ms,null);
 });

@@ -46,3 +46,5 @@
 - Feature-parity 9B-1: encrypted TOTP, session-bound enrollment, replay prevention, single-use recovery codes, credential revocation on factor changes.
 
 - Feature-parity 9B-2: GitHub OAuth with explicit linking, state/PKCE, optional TOTP enrollment requirement, and interactive environment/deployment setup.
+
+- Feature-parity 10A: optional HTTP slow-response threshold, degraded health, performance incident transitions and REST configuration.

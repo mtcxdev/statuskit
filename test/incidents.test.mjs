@@ -8,7 +8,7 @@ import {addChannel,destination,destinations,claimAlerts,deliver,finalizeAlert,al
 const now=Date.now(),id=n=>String(n).padStart(32,'0');
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const u=id(1),w=id(2),p=id(3),m=id(4),parent=id(5),other=id(6);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(u,'a@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'W',u,now);

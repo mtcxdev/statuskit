@@ -53,3 +53,5 @@ Remaining issues are tracked as release gates, not represented as completed.
 Final 8C verification: 317/317 source tests, locked install, zero npm-reported vulnerabilities, strict typecheck, Worker dry-run, 13 local migrations, local HTTP/cron smoke and sampled Chromium audit passed at f2979f5. Browser installation initially failed on Ubuntu 26.04; temporary run used Ubuntu 24.04. Browser regression fix retained; temporary browser-only changes removed. Full production review and remaining parity backlog remain open.
 
 9A: Apply migration 0014; verify configured account mail and real browser verification/reset before requiring verification in production. The new account mail queue is bounded; remeasure communications cron limits. No live account email sent by development tests.
+
+9A CI at 318c20b: 325/325 source tests, locked audit, strict typecheck, bundle, 14 disposable local D1 migrations and existing runtime smoke passed ([run 48762310809](https://github.com/mtcxdev/statuskit/actions/runs/48762310809)). Live identity mail and actual browser verification/reset remain open.

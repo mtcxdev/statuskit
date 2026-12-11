@@ -16,8 +16,8 @@ import {advanced,savePlan,saveSlo,saveSlow,sloReport} from './advanced.ts';
 import {mcpServer} from './mcp-server.ts';
 import {createKey,keys,revokeKey,cleanKeys,developerApi} from './developer-api.ts';
 import {apiKeyPage} from './ui.ts';
-import {domainMap,mailConfig,subscribe,tokenAction,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
-import {subscriptionForm,subscriptionResult} from './status-ui.ts';
+import {domainMap,mailConfig,subscribe,tokenAction,preferenceView,savePreferences,subscriptionPolicy,incidentMailPolicy,postUpdate,updates,subscriberStats,mailTick,calendar} from './status-communications.ts';
+import {subscriptionForm,subscriptionResult,preferencesForm} from './status-ui.ts';
 import {pages,components,createPage,editPage,publishPage,addComponent,removeComponent,editComponent,publicPage} from './status.ts';
 import {builder,renderStatus,feed,badge,publicCss} from './status-ui.ts';
 import {invite,acceptInvite,revokeInvite,changeMember,teamMembers,invites,cleanInvites} from './team.ts';
@@ -68,7 +68,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(mapped){
   const root='/status/'+mapped;
   if(path==='/')path=root;
-  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe)$/.test(path))path=root+path;
+  else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences)$/.test(path))path=root+path;
   if(path!=='/assets/status.css'&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
  if(method==='GET'&&path==='/manifest.webmanifest')return respond(manifest,200,'application/manifest+json; charset=utf-8');
@@ -92,10 +92,20 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(path==='/mcp')return await mcpServer(req,env,input);
   if(path.startsWith('/api/v1/'))return await developerApi(req,env,input);
   if(path.startsWith('/status/')){
-   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe))?$/.exec(path);
+   const match=/^\/status\/([a-z0-9-]+)(?:\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences))?$/.exec(path);
    if(!match)return error('Status page not found',404);
    const slug=match[1],action=match[2];
    // GET token links never mutate state; scanners cannot auto-confirm/unsubscribe.
+   if(action==='preferences'){
+    const privacy={'referrer-policy':'no-referrer'};
+    if(method==='GET'){
+     const token=url.searchParams.get('token')??'',view=await preferenceView(env,slug,token);
+     return view?respond(preferencesForm(slug,token,view),200,'text/html; charset=utf-8',privacy):respond(subscriptionResult(false,action),400,'text/html; charset=utf-8',privacy);
+    }
+    if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);
+    const b=await input(req),ok=await savePreferences(env,slug,b);
+    return respond(subscriptionResult(ok,action),ok?200:400,'text/html; charset=utf-8',privacy);
+   }
    if(action==='confirm'||action==='unsubscribe'){
     if(method==='GET')return respond(subscriptionForm(slug,action,url.searchParams.get('token')??''));
     if(method!=='POST'||!sameOrigin(req))return error('Origin not allowed',403);

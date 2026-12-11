@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0025_subscriber_preferences.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -1097,4 +1097,67 @@ test('manual incidents reserve quota for resolution and revocation clears queued
  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM public_updates').get().n,500);
  await f.subscriptions(0);await f.subscriptions(1);
  await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
+});
+
+test('subscriber preferences require confirmed, purpose-bound, page-scoped tokens and explicit POST',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const sub=f.subscriber('reader@example.com',true),pending=f.subscriber('pending@example.com',false),cid=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id;
+ const token=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'preferences'),confirm=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'confirm'),unsubscribe=await tokenFor(f.env.STATUS_TOKEN_SECRET,sub,'unsubscribe'),pendingToken=await tokenFor(f.env.STATUS_TOKEN_SECRET,pending,'preferences');
+ const path=f.p.path+'/preferences';
+ for(const invalid of [confirm,unsubscribe,pendingToken,token.slice(0,-1)+(token.endsWith('a')?'b':'a')])assert.equal((await get(f.env,path+'?token='+invalid)).status,400);
+ const view=await get(f.env,path+'?token='+token);assert.equal(view.status,200);assert.equal(view.headers.get('referrer-policy'),'no-referrer');assert.equal(view.headers.get('cache-control'),'no-store');
+ const html=await view.text();assert.match(html,/Public API/);assert.ok(!html.includes('reader@example.com'));
+ const stored=()=>f.db.prepare('SELECT component_preferences FROM status_subscribers WHERE id=?').get(sub).component_preferences;
+ assert.equal(stored(),null);assert.equal((await post(f.env,path,{token,mode:'selected',['component_'+cid]:1},'',{origin:'https://other.test'})).status,403);
+ assert.equal((await post(f.env,path,{token,mode:'selected',['component_'+cid]:1})).status,200);assert.deepEqual(JSON.parse(stored()),[cid]);
+ assert.equal((await post(f.env,path,{token,mode:'selected',['component_'+'a'.repeat(32)]:1})).status,400);assert.deepEqual(JSON.parse(stored()),[cid]);
+ assert.equal((await post(f.env,'/status/wrong-page/preferences',{token,mode:'all'})).status,400);
+ assert.equal((await post(f.env,path,{token,mode:'selected'})).status,200);assert.equal(stored(),'[]');
+ assert.equal((await post(f.env,path,{token,mode:'all'})).status,200);assert.equal(stored(),null);
+ await post(f.env,f.p.path+'/unsubscribe',{token:unsubscribe});
+ assert.equal((await get(f.env,path+'?token='+token)).status,400);
+});
+test('automatic incident preferences target selected components and preserve page-wide announcements',async()=>{
+ const f=await incidentMailFixture();await f.auto(1);await f.subscriptions(1);await f.policy(1);
+ const cid=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id;
+ f.subscriber('all@example.com',true);const selected=f.subscriber('selected@example.com',true),none=f.subscriber('none@example.com',true);
+ const pref=async(id,selection)=>post(f.env,f.p.path+'/preferences',{token:await tokenFor(f.env.STATUS_TOKEN_SECRET,id,'preferences'),mode:'selected',...selection});
+ await pref(selected,{['component_'+cid]:1});await pref(none,{});
+ f.opening('targeted');
+ const {fanoutIncidentMail}=await import('../src/status-communications.ts');await fanoutIncidentMail(f.env.DB);
+ const recipients=()=>f.db.prepare("SELECT s.email FROM status_mail q JOIN status_subscribers s ON s.id=q.subscriber_id WHERE q.kind='update' ORDER BY s.email").all().map(x=>x.email);
+ assert.deepEqual(recipients(),['all@example.com','selected@example.com']);
+ await pref(selected,{});assert.deepEqual(recipients(),['all@example.com']);
+ await pref(selected,{['component_'+cid]:1});assert.deepEqual(recipients(),['all@example.com']);
+ assert.equal((await post(f.env,'/status-pages/update',{...f.s,id:f.p.id,title:'Page news',body:'Everyone',phase:'investigating'},f.c)).status,303);
+ assert.deepEqual(recipients(),['all@example.com','all@example.com','none@example.com','selected@example.com']);
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,4);assert.ok(f.jobs.every(j=>j.text.includes('/preferences?token=')));
+});
+test('manual targeted reports never become page-wide mail after component removal',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ const cid=f.db.prepare('SELECT id FROM status_components WHERE page_id=?').get(f.p.id).id;
+ f.subscriber('all@example.com',true);const none=f.subscriber('none@example.com',true);
+ await post(f.env,f.p.path+'/preferences',{token:await tokenFor(f.env.STATUS_TOKEN_SECRET,none,'preferences'),mode:'selected'});
+ const {createManualIncident,advanceManualIncident}=await import('../src/manual-incidents.ts'),u=f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by,now=Date.now();
+ assert.equal(await createManualIncident(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Targeted',body:'Opening',component_id:cid,notify:1},now),true);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE kind='update'").get().n,1);
+ const i=f.db.prepare('SELECT * FROM manual_public_incidents').get();
+ await post(f.env,'/status-pages/component-remove',{...f.s,id:cid},f.c);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE kind='update'").get().n,0);
+ assert.equal(await advanceManualIncident(f.env.DB,u,f.s.w,f.s.p,i.id,{from:'investigating',phase:'resolved',revision:i.last_update_id,body:'Restored',notify:1},now+300001),true);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE kind='update'").get().n,0);
+ assert.equal(await createManualIncident(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Page-wide',body:'All services',notify:1},now+600002),true);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE kind='update'").get().n,2);
+});
+test('preferences link works on mapped domain and new confirmation mail includes management token',async()=>{
+ const f=await incidentMailFixture();await f.subscriptions(1);
+ await post(f.env,f.p.path+'/subscribe',{email:'new@example.com'});
+ await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,1);
+ const text=f.jobs[0].text,confirm=text.match(/confirm\?token=([a-f0-9.]+)/)[1],preferences=text.match(/preferences\?token=([a-f0-9.]+)/)[1];
+ assert.notEqual(confirm,preferences);assert.equal((await get(f.env,f.p.path+'/preferences?token='+preferences)).status,400);
+ assert.equal((await post(f.env,f.p.path+'/confirm',{token:confirm})).status,200);
+ const env={...f.env,STATUS_DOMAINS:JSON.stringify({'status.example.com':f.p.slug})};
+ const response=await handle(new Request('https://status.example.com/preferences?token='+preferences),env);assert.equal(response.status,200);
+ const form=new URLSearchParams({token:preferences,mode:'selected'});
+ assert.equal((await handle(new Request('https://status.example.com/preferences',{method:'POST',headers:{origin:'https://status.example.com','content-type':'application/x-www-form-urlencoded'},body:form}),env)).status,200);
 });

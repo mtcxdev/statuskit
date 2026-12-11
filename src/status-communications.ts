@@ -1,6 +1,7 @@
 import {all,stmt,run,type Env,type Database} from './db.ts';
 import {random,equal,emailOf,digest} from './auth.ts';
 import {message} from './incidents.ts';
+import {idValid} from './workspaces.ts';
 import {slugOf} from './status.ts';
 export interface Update {title:string;body:string;phase:string;created_at:number}
 const admin="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin'))";
@@ -15,7 +16,7 @@ export function mailConfig(env:Env){
  try{const origin=new URL(env.STATUS_ORIGIN??'');if(origin.protocol!=='https:'||origin.origin!==env.STATUS_ORIGIN||origin.username||origin.password||!emailOf(env.STATUS_MAIL_FROM)||typeof env.STATUS_MAIL_KEY!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(env.STATUS_MAIL_KEY)||typeof env.STATUS_TOKEN_SECRET!=='string'||env.STATUS_TOKEN_SECRET.length<32)return null;
  return {origin:origin.origin,from:env.STATUS_MAIL_FROM!,key:env.STATUS_MAIL_KEY!,secret:env.STATUS_TOKEN_SECRET}}catch{return null}
 }
-export async function tokenFor(secret:string,id:string,purpose:'confirm'|'unsubscribe'){
+export async function tokenFor(secret:string,id:string,purpose:'confirm'|'unsubscribe'|'preferences'){
  const enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  const sig=Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode('statuskit-v1:'+purpose+':'+id))),b=>b.toString(16).padStart(2,'0')).join('');
  return id+'.'+sig;
@@ -32,6 +33,28 @@ export async function tokenAction(env:Env,slug:string,value:unknown,purpose:'con
  if(!await equal(value,await tokenFor(secret,id,purpose)))return false;
  if(purpose==='unsubscribe')return !!(await run(env.DB,"DELETE FROM status_subscribers WHERE id=? AND page_id IN (SELECT id FROM status_pages WHERE slug=?)",id,slug)).meta?.changes;
  return !!await stmt(env.DB,"UPDATE status_subscribers SET confirmed_at=? WHERE id=? AND confirmed_at IS NULL AND created_at>? AND page_id IN (SELECT id FROM status_pages WHERE slug=? AND subscriptions=1 AND published_at IS NOT NULL) RETURNING id",now,id,now-86400000,slug).first();
+}
+export interface PreferenceView {title:string;selected:string[]|null;components:{id:string;name:string}[]}
+async function preferenceIdentity(env:Env,token:unknown){
+ const secret=env.STATUS_TOKEN_SECRET;
+ if(typeof secret!=='string'||secret.length<32||typeof token!=='string'||!/^[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token))return null;
+ const id=token.slice(0,32);
+ return await equal(token,await tokenFor(secret,id,'preferences'))?id:null;
+}
+export async function preferenceView(env:Env,slug:string,token:unknown):Promise<PreferenceView|null>{
+ const id=await preferenceIdentity(env,token);if(!id)return null;
+ const row=await stmt(env.DB,"SELECT p.title,s.component_preferences FROM status_subscribers s JOIN status_pages p ON p.id=s.page_id WHERE s.id=? AND p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND s.confirmed_at IS NOT NULL",id,slug).first<{title:string;component_preferences:string|null}>();
+ if(!row)return null;
+ const components=await all<{id:string;name:string}>(env.DB,"SELECT c.id,c.name FROM status_components c JOIN status_pages p ON p.id=c.page_id JOIN status_subscribers s ON s.page_id=p.id WHERE s.id=? AND p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND s.confirmed_at IS NOT NULL ORDER BY c.position,c.id LIMIT 50",id,slug);
+ return {title:row.title,selected:row.component_preferences===null?null:JSON.parse(row.component_preferences),components};
+}
+export async function savePreferences(env:Env,slug:string,b:Record<string,unknown>){
+ const id=await preferenceIdentity(env,b.token);if(!id)return false;
+ if(b.mode!=='all'&&b.mode!=='selected')return false;
+ const chosen=Object.entries(b).filter(([key])=>key.startsWith('component_'));
+ if(chosen.length>50||chosen.some(([key,value])=>!idValid(key.slice(10))||value!=='1'&&value!==1))return false;
+ const selection=b.mode==='all'?null:JSON.stringify(chosen.map(([key])=>key.slice(10)).sort());
+ return !!await stmt(env.DB,"UPDATE status_subscribers SET component_preferences=? WHERE id=? AND confirmed_at IS NOT NULL AND EXISTS(SELECT 1 FROM status_pages p WHERE p.id=status_subscribers.page_id AND p.slug=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND NOT EXISTS(SELECT 1 FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM status_components c WHERE c.page_id=p.id AND c.id=j.value))) RETURNING id",selection,id,slug,selection).first();
 }
 export async function subscriptionPolicy(env:Env,u:string,w:string,p:string,id:string,on:boolean){
  if(on&&!mailConfig(env))return false;
@@ -53,8 +76,8 @@ export async function fanoutIncidentMail(db:Database,now=Date.now()){
  // copy enter the mail payload; automatic rows are hidden from manual updates.
  const guard="e.id=? AND e.processed=0 AND e.created_at>? AND e.created_at<=? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND p.auto_incidents=1 AND p.incident_mail=1 AND c.page_id=p.id AND c.monitor_id=i.monitor_id AND n.project_id=p.project_id AND i.opened_at>=MAX(p.published_at,c.added_at) AND (e.kind='opened' OR EXISTS(SELECT 1 FROM status_incident_events o WHERE o.page_id=e.page_id AND o.incident_id=e.incident_id AND o.kind='opened' AND o.processed=1))";
  const result=await db.batch([
-  stmt(db,"INSERT INTO public_updates(id,page_id,title,body,phase,created_at,automatic) SELECT e.id,p.id,c.name||CASE e.kind WHEN 'opened' THEN ' disruption' ELSE ' recovered' END,CASE e.kind WHEN 'opened' THEN 'A service disruption has been detected. See the status page for current information.' ELSE 'Monitoring has detected recovery. See the status page for current information.' END,CASE e.kind WHEN 'opened' THEN 'investigating' ELSE 'resolved' END,e.created_at,1 FROM status_incident_events e JOIN status_pages p ON p.id=e.page_id JOIN status_components c ON c.id=e.component_id JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" ON CONFLICT(id) DO NOTHING",id,cutoff,now),
-  stmt(db,"INSERT INTO status_mail(id,subscriber_id,update_id,kind,due_at) SELECT lower(hex(randomblob(16))),s.id,e.id,'update',? FROM status_incident_events e JOIN public_updates x ON x.id=e.id AND x.automatic=1 JOIN incidents i ON i.id=e.incident_id JOIN status_subscribers s ON s.page_id=e.page_id WHERE e.id=? AND e.processed=0 AND s.confirmed_at IS NOT NULL AND s.confirmed_at<=i.opened_at ON CONFLICT DO NOTHING",now,id),
+  stmt(db,"INSERT INTO public_updates(id,page_id,title,body,phase,created_at,automatic,target_component_id) SELECT e.id,p.id,c.name||CASE e.kind WHEN 'opened' THEN ' disruption' ELSE ' recovered' END,CASE e.kind WHEN 'opened' THEN 'A service disruption has been detected. See the status page for current information.' ELSE 'Monitoring has detected recovery. See the status page for current information.' END,CASE e.kind WHEN 'opened' THEN 'investigating' ELSE 'resolved' END,e.created_at,1,e.component_id FROM status_incident_events e JOIN status_pages p ON p.id=e.page_id JOIN status_components c ON c.id=e.component_id JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" ON CONFLICT(id) DO NOTHING",id,cutoff,now),
+  stmt(db,"INSERT INTO status_mail(id,subscriber_id,update_id,kind,due_at) SELECT lower(hex(randomblob(16))),s.id,e.id,'update',? FROM status_incident_events e JOIN public_updates x ON x.id=e.id AND x.automatic=1 JOIN incidents i ON i.id=e.incident_id JOIN status_subscribers s ON s.page_id=e.page_id WHERE e.id=? AND e.processed=0 AND s.confirmed_at IS NOT NULL AND s.confirmed_at<=i.opened_at AND (s.component_preferences IS NULL OR EXISTS(SELECT 1 FROM json_each(s.component_preferences) j WHERE j.value=e.component_id)) ON CONFLICT DO NOTHING",now,id),
   stmt(db,"UPDATE status_incident_events SET processed=1 WHERE id=? AND processed=0 AND EXISTS(SELECT 1 FROM public_updates WHERE id=? AND automatic=1)",id,id),
   stmt(db,"DELETE FROM status_incident_events WHERE id=? AND processed=0",id)
  ]);
@@ -90,16 +113,17 @@ export async function mailTick(env:Env,fetcher:typeof fetch=fetch,now=Date.now()
  const lease=random();
  const jobs=await all<Job>(env.DB,"UPDATE status_mail SET state='sending',attempts=attempts+1,lease=?,lease_until=? WHERE id IN (SELECT id FROM status_mail WHERE attempts<5 AND due_at<=? AND (state='pending' OR (state='sending' AND lease_until<=?)) AND NOT EXISTS(SELECT 1 FROM status_incident_events r JOIN status_incident_events o ON o.page_id=r.page_id AND o.incident_id=r.incident_id AND o.kind='opened' JOIN status_mail prior ON prior.update_id=o.id AND prior.subscriber_id=status_mail.subscriber_id WHERE r.id=status_mail.update_id AND r.kind='resolved' AND prior.state IN ('pending','sending')) AND NOT EXISTS(SELECT 1 FROM public_updates current JOIN public_updates earlier ON earlier.manual_incident_id=current.manual_incident_id AND earlier.created_at<current.created_at JOIN status_mail prior ON prior.update_id=earlier.id AND prior.subscriber_id=status_mail.subscriber_id WHERE current.id=status_mail.update_id AND current.manual_incident_id IS NOT NULL AND prior.state IN ('pending','sending')) ORDER BY due_at,id LIMIT 4) RETURNING id,subscriber_id,kind,update_id,attempts,lease",lease,now+60000,now,now);
  await Promise.all(jobs.map(async j=>{
-  const row=await stmt(env.DB,"SELECT s.email,s.confirmed_at,s.created_at,p.slug,p.title,x.title AS update_title,x.body,x.phase FROM status_mail q JOIN status_subscribers s ON s.id=q.subscriber_id JOIN status_pages p ON p.id=s.page_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=p.id WHERE q.id=? AND q.lease=? AND q.lease_until>? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND ((q.kind='confirm' AND s.confirmed_at IS NULL AND s.created_at>?) OR (q.kind='update' AND s.confirmed_at IS NOT NULL AND x.created_at>=p.published_at AND x.created_at>=s.confirmed_at AND (x.automatic=0 OR (p.auto_incidents=1 AND p.incident_mail=1 AND x.created_at>? AND EXISTS(SELECT 1 FROM status_incident_events e JOIN status_components c ON c.id=e.component_id WHERE e.id=x.id AND e.page_id=p.id AND c.page_id=p.id)))))",j.id,j.lease,Date.now(),Date.now()-86400000,Date.now()-86400000).first<{email:string;slug:string;title:string;update_title:string;body:string;phase:string}>();
+  const row=await stmt(env.DB,"SELECT s.email,s.confirmed_at,s.created_at,p.slug,p.title,x.title AS update_title,x.body,x.phase FROM status_mail q JOIN status_subscribers s ON s.id=q.subscriber_id JOIN status_pages p ON p.id=s.page_id LEFT JOIN public_updates x ON x.id=q.update_id AND x.page_id=p.id WHERE q.id=? AND q.lease=? AND q.lease_until>? AND p.published_at IS NOT NULL AND p.subscriptions=1 AND ((q.kind='confirm' AND s.confirmed_at IS NULL AND s.created_at>?) OR (q.kind='update' AND s.confirmed_at IS NOT NULL AND x.created_at>=p.published_at AND x.created_at>=s.confirmed_at AND (x.target_component_id IS NULL OR (EXISTS(SELECT 1 FROM status_components c WHERE c.id=x.target_component_id AND c.page_id=p.id) AND (s.component_preferences IS NULL OR EXISTS(SELECT 1 FROM json_each(s.component_preferences) j WHERE j.value=x.target_component_id)))) AND (x.automatic=0 OR (p.auto_incidents=1 AND p.incident_mail=1 AND x.created_at>? AND EXISTS(SELECT 1 FROM status_incident_events e JOIN status_components c ON c.id=e.component_id WHERE e.id=x.id AND e.page_id=p.id AND c.page_id=p.id)))))",j.id,j.lease,Date.now(),Date.now()-86400000,Date.now()-86400000).first<{email:string;slug:string;title:string;update_title:string;body:string;phase:string}>();
   let state='failed';
   if(row){
    const home=cfg.origin+'/status/'+row.slug;
    const unsubscribe=home+'/unsubscribe?token='+await tokenFor(cfg.secret,j.subscriber_id,'unsubscribe');
    const confirm=home+'/confirm?token='+await tokenFor(cfg.secret,j.subscriber_id,'confirm');
+   const preferences=home+'/preferences?token='+await tokenFor(cfg.secret,j.subscriber_id,'preferences');
    const subject=j.kind==='confirm'?'Confirm status updates: '+row.title:'Status update: '+row.update_title;
    const body=j.kind==='confirm'?'Confirm your subscription within 24 hours: '+confirm+'\nIf you did not request this, ignore this message.':row.phase+'\n\n'+row.body+'\n\n'+home;
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
-   try{const r=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:controller.signal,headers:{authorization:'Bearer '+cfg.key,'content-type':'application/json','Idempotency-Key':'statuskit-'+j.id},body:JSON.stringify({from:cfg.from,to:[row.email],subject:subject.replace(/[\r\n]/g,' '),text:body+'\n\nUnsubscribe: '+unsubscribe})});void r.body?.cancel().catch(()=>{});state=r.ok?'sent':(r.status===408||r.status===429||r.status>=500)&&j.attempts<5?'pending':'failed'}catch{state=j.attempts<5?'pending':'failed'}finally{clearTimeout(timer)}
+   try{const r=await fetcher('https://api.resend.com/emails',{method:'POST',redirect:'manual',signal:controller.signal,headers:{authorization:'Bearer '+cfg.key,'content-type':'application/json','Idempotency-Key':'statuskit-'+j.id},body:JSON.stringify({from:cfg.from,to:[row.email],subject:subject.replace(/[\r\n]/g,' '),text:body+'\n\nManage component preferences: '+preferences+'\n\nUnsubscribe: '+unsubscribe})});void r.body?.cancel().catch(()=>{});state=r.ok?'sent':(r.status===408||r.status===429||r.status>=500)&&j.attempts<5?'pending':'failed'}catch{state=j.attempts<5?'pending':'failed'}finally{clearTimeout(timer)}
   }
   const at=Date.now();
   await run(env.DB,"UPDATE status_mail SET state=?,due_at=?,lease=NULL,lease_until=NULL WHERE id=? AND lease=? AND lease_until>?",state,state==='pending'?at+60000*2**(j.attempts-1):at,j.id,j.lease,at);

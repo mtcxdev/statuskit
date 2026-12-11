@@ -40,3 +40,5 @@
 - Checkpoint 8C: explicit console origin isolation, readiness endpoint, queued alert routing recheck, channel scope and stale-login safeguards, reduced automation batch and responsive form refinements.
 
 - Fix real browser form login by using strict-origin referrer policy while retaining same-origin CSRF checks; temporary Chromium inspection passed and harness removed.
+
+- Feature-parity 9A: optional verified-email gate, verified-address password recovery, leased account email queue and session/API key revocation on reset.

@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -620,3 +620,93 @@ test('readiness checks binding, auth configuration and required schema; liveness
 });
 
 test('HTML referrer policy retains origin for same-origin browser form POST without exposing paths',async()=>{const {env}=fixture();const r=await get(env,'/login');assert.equal(r.headers.get('referrer-policy'),'strict-origin');assert.match(r.headers.get('content-security-policy'),/form-action 'self'/);assert.equal((await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD},'',{origin:'null'})).status,403)});
+
+const identityEnv={CONSOLE_ORIGIN:url,AUTH_MAIL_FROM:'ops@example.test',AUTH_MAIL_KEY:'test-resend-key-not-real',AUTH_TOKEN_SECRET:'identity-test-secret-not-for-production'};
+async function identityToken(db,env,purpose,email='a@example.test'){
+ const {challengeToken}=await import('../src/identity.ts');
+ const row=db.prepare('SELECT id FROM account_challenges WHERE purpose=? AND email=?').get(purpose,email);assert.ok(row);
+ return challengeToken(env.AUTH_TOKEN_SECRET,row.id,purpose);
+}
+test('identity configuration rejects public mapped origins and missing secrets',async()=>{
+ const {identityConfig}=await import('../src/identity.ts');
+ assert.ok(identityConfig(identityEnv));assert.equal(identityConfig({...identityEnv,AUTH_TOKEN_SECRET:'short'}),null);
+ assert.equal(identityConfig({...identityEnv,STATUS_DOMAINS:'{"statuskit.test":"public-page"}'}),null);
+ assert.equal(identityConfig({...identityEnv,CONSOLE_ORIGIN:'https://statuskit.test/path'}),null);
+});
+test('verification is optional by default and required gate covers REST and MCP',async()=>{
+ const {env,db}=fixture(identityEnv),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM verified_emails').get().n,0);
+ env.REQUIRE_VERIFIED_EMAIL='true';
+ assert.equal((await get(env,'/api/workspaces',c)).status,403);
+ assert.equal((await get(env,'/overview'+qs(s),c)).headers.get('location'),'/account/verify');
+ assert.equal((await apiRequest(env,k,'/project')).status,401);
+ assert.equal((await handle(new Request(url+'/mcp',{method:'POST',headers:{authorization:'Bearer '+k,'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})}),env)).status,401);
+ assert.equal((await post(env,'/account/verify/request',{},c)).status,200);
+ const token=await identityToken(db,env,'verify');
+ assert.equal((await get(env,'/account/verify?token='+token,c)).status,200);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM verified_emails').get().n,0);
+ assert.equal((await post(env,'/account/verify',{token},c)).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,0);
+ assert.equal((await get(env,'/api/workspaces',c)).status,200);assert.equal((await apiRequest(env,k,'/project')).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM verified_emails').get().n,1);
+});
+test('verification token cannot confirm another account, expire, or be used for reset',async()=>{
+ const {env,db}=fixture(identityEnv),a=await register(env),b=await register(env,'b@example.test','192.0.2.2');
+ await post(env,'/account/verify/request',{},a);
+ const token=await identityToken(db,env,'verify');
+ assert.equal((await post(env,'/account/verify',{token},b)).status,400);
+ assert.equal((await post(env,'/reset',{token,new_password:'new-password-123456',confirm_password:'new-password-123456'})).status,400);
+ assert.equal((await post(env,'/account/verify',{token},a,{origin:'https://other.example'})).status,403);
+ db.prepare("UPDATE account_challenges SET expires_at=0").run();
+ assert.equal((await post(env,'/account/verify',{token},a)).status,400);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM verified_emails').get().n,0);
+});
+test('password recovery response does not enumerate and only verified accounts receive a challenge',async()=>{
+ const {env,db}=fixture(identityEnv),a=await register(env),b=await register(env,'b@example.test','192.0.2.2');
+ const unknown=await post(env,'/forgot',{email:'missing@example.test'}),unverified=await post(env,'/forgot',{email:'a@example.test'});
+ assert.equal(unknown.status,200);assert.equal(await unknown.text(),await unverified.text());
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,0);
+ await post(env,'/account/verify/request',{},b);const verify=await identityToken(db,env,'verify','b@example.test');
+ await post(env,'/account/verify',{token:verify},b);
+ const verified=await post(env,'/forgot',{email:'b@example.test'});assert.equal(verified.status,200);assert.equal(await verified.text(),await (await post(env,'/forgot',{email:'unknown@example.test'})).text());
+ const token=await identityToken(db,env,'reset','b@example.test');await post(env,'/forgot',{email:'b@example.test'});assert.equal(await identityToken(db,env,'reset','b@example.test'),token);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,1);
+});
+test('reset consumes token, revokes sessions and keys and permits new password login',async()=>{
+ const {env,db}=fixture(identityEnv),c=await register(env),s=await workspace(env,c),k=await apiKey(env,c,s);
+ await post(env,'/account/verify/request',{},c);await post(env,'/account/verify',{token:await identityToken(db,env,'verify')},c);
+ await post(env,'/forgot',{email:'a@example.test'});const token=await identityToken(db,env,'reset'),next='new-password-123456';
+ assert.equal((await get(env,'/reset?token='+token)).status,200);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,1);
+ assert.equal((await post(env,'/reset',{token,new_password:next,confirm_password:'mismatch'})).status,400);
+ assert.equal((await post(env,'/reset',{token,new_password:next,confirm_password:next})).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,0);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n,0);
+ assert.equal((await apiRequest(env,k,'/project')).status,401);
+ assert.equal((await post(env,'/reset',{token,new_password:next,confirm_password:next})).status,400);
+ assert.equal((await post(env,'/auth/login',{email:'a@example.test',password:PASSWORD})).status,400);
+ assert.equal((await post(env,'/auth/login',{email:'a@example.test',password:next})).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM verified_emails').get().n,1);
+});
+test('account mail queue uses provider idempotency, bounded retries and token purpose separation',async()=>{
+ const {env,db}=fixture(identityEnv),c=await register(env);await post(env,'/account/verify/request',{},c);
+ const {identityTick,challengeToken}=await import('../src/identity.ts');
+ const token=await identityToken(db,env,'verify'),row=db.prepare('SELECT id FROM account_challenges').get();
+ assert.notEqual(token,await challengeToken(env.AUTH_TOKEN_SECRET,row.id,'reset'));
+ let calls=0;
+ const send=async(u,i)=>{calls++;assert.equal(u,'https://api.resend.com/emails');assert.equal(i.redirect,'manual');assert.equal(new Headers(i.headers).get('idempotency-key'),'statuskit-account-'+row.id);const b=JSON.parse(i.body);assert.deepEqual(b.to,['a@example.test']);assert.ok(b.text.includes(url+'/account/verify?token='+token));assert.ok(!i.body.includes(env.AUTH_TOKEN_SECRET));return new Response(null,{status:calls===1?503:200})};
+ assert.equal(await identityTick(env,send),1);assert.equal(db.prepare('SELECT state FROM account_challenges').get().state,'pending');
+ db.prepare('UPDATE account_challenges SET due_at=0').run();
+ assert.equal(await identityTick(env,send),1);assert.equal(db.prepare('SELECT state FROM account_challenges').get().state,'sent');
+ assert.equal(await identityTick(env,send),0);assert.equal(calls,2);
+});
+test('account mail issuance cap persists even if old challenges are deleted',async()=>{
+ const {env,db}=fixture(identityEnv),c=await register(env);
+ const insert=db.prepare('INSERT INTO account_mail_issuance VALUES (?,?)');for(let i=0;i<20;i++)insert.run('old-'+i,Date.now());
+ assert.equal((await post(env,'/account/verify/request',{},c)).status,200);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,0);
+});
+test('changing password invalidates an outstanding recovery challenge',async()=>{
+ const {env,db}=fixture(identityEnv),c=await register(env);await post(env,'/account/verify/request',{},c);await post(env,'/account/verify',{token:await identityToken(db,env,'verify')},c);await post(env,'/forgot',{email:'a@example.test'});
+ const token=await identityToken(db,env,'reset');const next='changed-password-123456';
+ assert.equal((await post(env,'/account/password',{current_password:PASSWORD,new_password:next,confirm_password:next},c)).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,0);
+ assert.equal((await post(env,'/reset',{token,new_password:'other-password-123456',confirm_password:'other-password-123456'})).status,400);
+});

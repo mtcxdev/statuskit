@@ -45,10 +45,10 @@ async function issue(env:Env,id:string,expectedHash:string){
  stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?',hash,now+SESSION_MS,id,expectedHash)
  ]);return results[2].meta?.changes?token:null;
 }
-export async function attempt(env:Env,email:string,req:Request){
+export async function attempt(env:Env,email:string,req:Request,namespace='auth'){
  const now=Date.now(),ip=(req.headers.get('cf-connecting-ip')??'unknown').slice(0,128);
  await run(env.DB,'DELETE FROM auth_attempts WHERE key IN (SELECT key FROM auth_attempts WHERE expires_at<=? LIMIT 100)',now);
- for(const key of ['ip:'+await hmac(env.AUTH_PEPPER!,ip),'mail:'+await hmac(env.AUTH_PEPPER!,email)]){
+ for(const key of [(namespace==='auth'?'':namespace+':')+'ip:'+await hmac(env.AUTH_PEPPER!,ip),(namespace==='auth'?'':namespace+':')+'mail:'+await hmac(env.AUTH_PEPPER!,email)]){
   const r=await stmt(env.DB,"INSERT INTO auth_attempts VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN expires_at<=? THEN 1 ELSE count+1 END, expires_at=CASE WHEN expires_at<=? THEN excluded.expires_at ELSE expires_at END WHERE expires_at<=? OR count<8 RETURNING count",key,now+300000,now,now,now).first<{count:number}>();
   if(!r)return false;
  }

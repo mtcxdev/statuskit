@@ -35,6 +35,8 @@
     "STATUS_MAIL_FROM": "",
     "PUSH_ENABLED": "false",
     "PUSH_SUBJECT": "",
-    "CONSOLE_ORIGIN": ""
+    "CONSOLE_ORIGIN": "",
+    "REQUIRE_VERIFIED_EMAIL": "false",
+    "AUTH_MAIL_FROM": ""
   }
 }

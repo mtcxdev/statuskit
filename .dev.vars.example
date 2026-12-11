@@ -7,3 +7,7 @@ STATUS_MAIL_KEY=""
 STATUS_TOKEN_SECRET=""
 PROBE_TOKEN=""
 ALERT_DESTINATIONS="{}"
+
+# Optional account verification and recovery. Requires exact HTTPS CONSOLE_ORIGIN.
+AUTH_MAIL_KEY=""
+AUTH_TOKEN_SECRET=""

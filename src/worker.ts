@@ -1,3 +1,5 @@
+import {identityConfig,requireVerified,verified,requestChallenge,confirmEmail,resetPassword} from './identity.ts';
+import {identityPage} from './ui.ts';
 import {scheduled} from './scheduler.ts';
 import {deviceStatus,subscribeDevice,unsubscribeDevice,pushTick} from './push.ts';
 import {manifest,serviceWorker,pushClient,appIcon} from './pwa.ts';
@@ -74,7 +76,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(!configured(env)||!env.DB)return json({ok:false},503);
   try{
    // Check binding and expected schema columns without reading or exposing tenant records.
-   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1)) AS ready").first();
+   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1)) AS ready").first();
    return json({ok:true});
   }catch{return json({ok:false},503)}
  }
@@ -113,10 +115,22 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(method==='POST'&&['/auth/login','/auth/register'].includes(path)){
    const signup=path.endsWith('register'),r=await authenticate(req,env,await input(req),signup);
    if('token'in r)return redirect('/overview',{'set-cookie':cookie(r.token)});
-   return respond(authPage(signup,signupEnabled(env),r.error),r.status);
+   return respond(authPage(signup,signupEnabled(env),r.error,!!identityConfig(env)),r.status);
+  }
+  if(path==='/forgot'||path==='/reset'){
+   if(!identityConfig(env))return error('Account email service is unavailable',503);
+   if(method==='GET')return respond(identityPage(path==='/forgot'?'forgot':'reset',url.searchParams.get('token')??''));
+   if(method!=='POST')return error('Not found',404);
+   const b=await input(req);
+   if(path==='/forgot'){
+    await requestChallenge(req,env,'reset',b.email);
+    return respond(identityPage('requested'));
+   }
+   const ok=await resetPassword(req,env,b);
+   return ok?redirect('/login',{'set-cookie':cookie('',0)}):respond(identityPage('reset',typeof b.token==='string'?b.token:'','Reset unavailable, expired or invalid'),400);
   }
   const user=await session(req,env);
-  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env)));
+  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env),'',!!identityConfig(env)));
   if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
   if(method==='GET'&&path==='/api/push')return json(await deviceStatus(env,user));
   if(method==='POST'&&path==='/api/push/unsubscribe'){
@@ -125,6 +139,19 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(method==='POST'&&path==='/auth/logout'){
    await run(env.DB,'DELETE FROM sessions WHERE hash=?',user.hash);return redirect('/login',{'set-cookie':cookie('',0)});
   }
+  if(path==='/account/verify'||path==='/account/verify/request'){
+   if(!identityConfig(env))return error('Account email service is unavailable. Contact your installation operator.',503);
+   if(await verified(env,user))return redirect('/overview');
+   if(method==='GET'&&path==='/account/verify')return respond(identityPage('verify',url.searchParams.get('token')??'','',user.email));
+   if(method!=='POST')return error('Not found',404);
+   const b=await input(req);
+   if(path==='/account/verify/request'){
+    await requestChallenge(req,env,'verify',user.email,user);
+    return respond(identityPage('verify','','If a verification message is available, it will be sent shortly. Check your inbox and spam folder.',user.email));
+   }
+   return await confirmEmail(env,user,b.token)?redirect('/overview'):respond(identityPage('verify','','Verification unavailable, expired or invalid',user.email),400);
+  }
+  if(requireVerified(env)&&!await verified(env,user))return path.startsWith('/api/')?json({error:'Email verification required'},403):redirect('/account/verify');
   if(method==='GET'&&path==='/join')return respond(acceptPage());
   if(method==='POST'&&path==='/join'){
    const body=await input(req),w=await acceptInvite(env.DB,user.id,body.token);
@@ -286,7 +313,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p)}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p),emailVerified:await verified(env,user),identityReady:!!identityConfig(env)}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);

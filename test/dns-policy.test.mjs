@@ -13,7 +13,7 @@ test('DNS supports nine record types with expected value assertions',()=>{
  assert.equal(check(p('NS',['NS.EXAMPLE.COM']),[rr(2,'ns.example.com.')]).status,'up');
 });
 test('DNS policy validates bounds and invalid records',()=>{
- for(const x of [{...defaultDns,type:'ANY'},{...defaultDns,expected:['999.1.1.1']},{...defaultDns,expected:['01.1.1.1']},{...defaultDns,match:'bad'},{...defaultDns,require_ad:'true'},{...defaultDns,expected:Array(9).fill('192.0.2.1')},{...defaultDns,expected:['192.0.2.1','192.0.2.1']},{...defaultDns,extra:true}])assert.equal(parseDnsPolicy(x),null);
+ for(const x of [{...defaultDns,type:'ANY'},{...defaultDns,expected:['999.1.1.1']},{...defaultDns,expected:['01.1.1.1']},{...defaultDns,match:'bad'},{...defaultDns,match:['all']},{...defaultDns,require_ad:'true'},{...defaultDns,expected:Array(9).fill('192.0.2.1')},{...defaultDns,expected:['192.0.2.1','192.0.2.1']},{...defaultDns,extra:true}])assert.equal(parseDnsPolicy(x),null);
  assert.equal(p('AAAA',['not-an-ip']),null);assert.equal(p('TXT',['a\nb']),null);
  assert.equal(dnsOwner('_sip._tcp.example.com.'),'_sip._tcp.example.com');assert.equal(safeURL('https://_sip.example.com/'),null);
 });

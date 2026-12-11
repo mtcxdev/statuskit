@@ -22,3 +22,5 @@ Notification baseline: Slack, Discord, Teams, Telegram, Lark/Feishu, ntfy, Pager
 10B: operator-managed HTTP request profiles, fixed approved custom methods/headers/bodies/authentication, project/URL/method isolation, optional guided setup secret. Verified 348 source tests and CI; live authenticated endpoints and per-user credential vault pending.
 
 10C-1: configurable DNS type/expected values/AD, bounded CNAME following, DNS-only service labels, scoped REST and monitor UI. MCP schema drift pending next.
+
+10C-1 initial CI: 355 tests passed; stricter match-mode validation added afterward. Live DNS/browser and MCP schema-drift work pending.

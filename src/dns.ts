@@ -26,7 +26,7 @@ export function parseDnsPolicy(raw:unknown):DnsPolicy|null{
  try{
   if(typeof raw==='string'&&raw.length>6000)return null;
   const v=typeof raw==='string'?JSON.parse(raw):raw;
-  if(!record(v)||Object.keys(v).some(k=>!['type','expected','match','require_ad'].includes(k))||typeof v.type!=='string'||!Object.hasOwn(types,v.type)||!Array.isArray(v.expected)||v.expected.length>8||!['all','any'].includes(String(v.match))||typeof v.require_ad!=='boolean')return null;
+  if(!record(v)||Object.keys(v).some(k=>!['type','expected','match','require_ad'].includes(k))||typeof v.type!=='string'||!Object.hasOwn(types,v.type)||!Array.isArray(v.expected)||v.expected.length>8||(v.match!=='all'&&v.match!=='any')||typeof v.require_ad!=='boolean')return null;
   const type=v.type as RecordType,expected=v.expected.map(x=>valueOf(type,x));
   if(expected.some(x=>x===null)||new Set(expected).size!==expected.length)return null;
   return {type,expected:expected as string[],match:v.match as DnsPolicy['match'],require_ad:v.require_ad};

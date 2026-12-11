@@ -16,3 +16,5 @@ The baseline is the open-source features documented in [OpenUptime](https://gith
 Notification baseline: Slack, Discord, Teams, Telegram, Lark/Feishu, ntfy, PagerDuty, webhook, email and APNs (requires separate client credentials). No claim that all these are currently available. TLS certificate metadata and regional checks require compatible external probes when not exposed by Workers. Public-target network protections must be verified before enabling network execution. Missing observations are unknown, not uptime. Keep operational limits explicit, no paid feature gating. Docker deployment and alternative storage are future compatibility work.
 
 9B-2: explicit GitHub identity linking/login, optional installation-wide TOTP enrollment requirement, and interactive setup with generated environment placeholders. Live OAuth and deployment wizard against Cloudflare remain verification gates.
+
+10A: optional HTTP slow-response thresholds, degraded current health, performance incidents and recovery, settings and scoped REST endpoints. Verified 343 tests and hosted CI; historical degraded-count series and richer HTTP configuration remain pending.

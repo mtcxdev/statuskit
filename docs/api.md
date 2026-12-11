@@ -64,3 +64,7 @@ GET /api/v1/monitors/:id/http-plan reads the configured plan for an HTTP monitor
 ## Audit and objective alerts
 
 GET /api/v1/audit returns up to 100 selected project-only audit events to a valid project key. Records do not include actor attribution or secret values. POST /api/v1/monitors/:id/slo-alerts with `{"enabled":1}` or `{"enabled":0}` requires manage scope and enables or disables objective notifications. Objective reports and alerts are not time-weighted SLA availability.
+
+### Slow response policy
+
+`GET /api/v1/monitors/:id/slow` returns `{ "slow_ms": null }` or the configured threshold for an HTTP monitor. `POST` with `{ "slow_ms": 500 }` sets a threshold (minimum 100 ms, strictly below timeout), and `null` disables it. Requires manage scope and a paused or draft HTTP monitor. Successful checks above the threshold retain `status: up` in observations with `code: slow_response`; monitor state becomes `degraded`. This counts toward the incident failure streak, but remains a successful availability observation. Fast successes are required for recovery.

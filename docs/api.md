@@ -68,3 +68,7 @@ GET /api/v1/audit returns up to 100 selected project-only audit events to a vali
 ### Slow response policy
 
 `GET /api/v1/monitors/:id/slow` returns `{ "slow_ms": null }` or the configured threshold for an HTTP monitor. `POST` with `{ "slow_ms": 500 }` sets a threshold (minimum 100 ms, strictly below timeout), and `null` disables it. Requires manage scope and a paused or draft HTTP monitor. Successful checks above the threshold retain `status: up` in observations with `code: slow_response`; monitor state becomes `degraded`. This counts toward the incident failure streak, but remains a successful availability observation. Fast successes are required for recovery.
+
+### HTTP request profile aliases
+
+The existing HTTP plan endpoint accepts optional `profile` on a step. The alias selects an operator-managed `HTTP_REQUEST_PROFILES` secret entry bound to the project, exact approved URL and method. GET/HEAD without profiles remain compatible. OPTIONS/POST/PUT/PATCH/DELETE require profiles. Direct header and body fields in workflow JSON are rejected. Secret profile contents are never included in the API response. See docs/advanced.md for setup and restrictions.

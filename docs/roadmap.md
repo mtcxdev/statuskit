@@ -18,3 +18,5 @@ Notification baseline: Slack, Discord, Teams, Telegram, Lark/Feishu, ntfy, Pager
 9B-2: explicit GitHub identity linking/login, optional installation-wide TOTP enrollment requirement, and interactive setup with generated environment placeholders. Live OAuth and deployment wizard against Cloudflare remain verification gates.
 
 10A: optional HTTP slow-response thresholds, degraded current health, performance incidents and recovery, settings and scoped REST endpoints. Verified 343 tests and hosted CI; historical degraded-count series and richer HTTP configuration remain pending.
+
+10B: operator-managed HTTP request profiles, fixed approved custom methods/headers/bodies/authentication, project/URL/method isolation, optional guided setup secret. Verified 348 source tests and CI; live authenticated endpoints and per-user credential vault pending.

@@ -46,3 +46,20 @@ Notification baseline: Slack, Discord, Teams, Telegram, Lark/Feishu, ntfy, Pager
 11C-2: page-scoped owner/admin subscriber directory with email search, status filters and 20-row pagination; explicit removal, token/queue revocation and privacy-minimized audit record; confirmed-only public preference recovery with indistinguishable response text, shared durable global throttle, per-subscriber cooldown, expiry and custom-domain routing. Initial signup component selection, pending-confirmation resend, provider receipt webhooks and browser/live-provider verification remain outstanding.
 
 11C-3: initial component selection on published status pages, duplicate-safe confirmation-gated signup, expired pending signup restart, and bounded same-origin confirmation resend with durable cooldown, shared global throttle, original expiry and selection preservation. Queued resends revoke on confirmation/publication/subscription change. Existing tests and public custom-domain routing retained. Provider receipt webhooks, live delivery and browser verification remain outstanding.
+
+11C-4: optional signed Resend receipt endpoint, bounded raw-body HMAC verification and timestamp checks, opaque job-tag/recipient correlation, monotonic receipt states and race-safe lease fencing, permanent-bounce/complaint/provider-suppression handling, admin delivery diagnostics and optional guided setup. Suppression is per subscription; deleted/pruned or historical untagged jobs cannot be reconciled. Live signed webhook delivery remains unverified.
+
+## Consolidated remaining work after 11C-4
+
+The historical checkpoint rows above are snapshots, not the current backlog. 9B-2, 10A–C, 11A–C implemented many earlier listed gaps; use this section and release-checklist.md for the current priorities.
+
+| Proposed phase | Remaining implementation or validation |
+| --- | --- |
+| 12A | Complete actual-runtime subscriber/identity/role and cron coverage; browser audit every main screen and mobile/tablet/desktop, keyboard/accessibility, PWA installation. Use temporary browser harnesses, not permanent screenshot artifacts. |
+| 12B | Live Cloudflare staging validation: D1 fresh and populated upgrades, guided deployment, backups/rollback, real dummy monitor and alert providers, OAuth/TOTP, Resend receipts, trusted external probes; independent security and capacity testing. |
+| 12C | Release-blocking fixes from 12A/B; final docs/setup, license and owner-approved merge/tag. A gated self-hosted preview is the target; unrestricted shared hosting is not included. |
+| 13 | Remaining monitoring depth: regional HTTP, modern MCP inventory/detailed schema diff/remote authorization, historical degraded series, full JSON Schema, configurable DNS resolver/TTL/independent DNSSEC and per-user credential vault if required. |
+| 14 | Remaining operations and parity: multi-parent and stale-dependency policy, durable encrypted push, native APNs/Cloudflare email/signed Lark, richer on-call/assignment workflows, status page access control/embeds/domain provisioning and remaining CRUD. |
+| 15 | Remaining platform depth: modern MCP OAuth, broader REST/MCP operations, config reconciliation, project-specific roles, actor-attributed audit history, data portability, objective versions. Docker/Postgres compatibility deferred unless explicitly desired; Cloudflare-native remains primary. |
+
+These proposed phases prioritize shipping and verifying the core preview before expanding the feature set indefinitely. Full upstream parity is not yet claimed. Production release requires explicit owner approval.

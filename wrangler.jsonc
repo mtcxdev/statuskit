@@ -33,6 +33,7 @@
     "STATUS_DOMAINS": "{}",
     "STATUS_ORIGIN": "",
     "STATUS_MAIL_FROM": "",
+    "STATUS_RECEIPTS_ENABLED": "false",
     "PUSH_ENABLED": "false",
     "PUSH_SUBJECT": "",
     "CONSOLE_ORIGIN": "",

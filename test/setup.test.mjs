@@ -35,3 +35,9 @@ test('deployment validation rejects placeholders and optional feature misconfigu
  assert.throws(()=>deploymentConfig({...v,STATUS_DOMAINS:'{"console.example.com":"public-page"}'}),/public status hostname/);
  assert.ok(deploymentConfig({...v,SIGNUP_ENABLED:'false',SIGNUP_CODE:''}));
 });
+test('optional status receipt setup requires secret and keeps signing key out of public vars',()=>{
+ const v={...baseConfig.vars,WORKER_NAME:'statuskit',D1_DATABASE_NAME:'statuskit',D1_DATABASE_ID:'12345678-1234-1234-1234-123456789abc',AUTH_PEPPER:'a'.repeat(64),SIGNUP_CODE:'b'.repeat(32),STATUS_RECEIPTS_ENABLED:'true',STATUS_ORIGIN:'https://status.example.com',STATUS_MAIL_FROM:'ops@example.com',STATUS_MAIL_KEY:'re_test_key_not_real',STATUS_TOKEN_SECRET:'c'.repeat(64)};
+ assert.throws(()=>deploymentConfig(v),/webhook signing secret/);
+ const secret='whsec_'+Buffer.alloc(32,7).toString('base64'),out=deploymentConfig({...v,STATUS_WEBHOOK_SECRET:secret});
+ assert.equal(out.secrets.STATUS_WEBHOOK_SECRET,secret);assert.equal(out.config.vars.STATUS_WEBHOOK_SECRET,undefined);
+});

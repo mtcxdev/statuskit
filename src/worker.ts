@@ -1,3 +1,4 @@
+import {statusReceipt,receiptsReady} from './status-receipts.ts';
 import {subscriberDirectory,removeSubscriber} from './subscriber-admin.ts';
 import {createManualIncident,advanceManualIncident,managedIncidents} from './manual-incidents.ts';
 import {saveMcp} from './mcp-policy.ts';
@@ -90,6 +91,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  }
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
+  if(path==='/api/status-mail/receipts')return respond(null,await statusReceipt(req,env),'text/plain; charset=utf-8');
   if(path==='/mcp')return await mcpServer(req,env,input);
   if(path.startsWith('/api/v1/'))return await developerApi(req,env,input);
   if(path.startsWith('/status/')){
@@ -412,7 +414,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    }
    if(!url.searchParams.has('w')||!url.searchParams.has('p')){const params=new URLSearchParams(url.search);params.set('w',w);params.set('p',p);return redirect(path+'?'+params.toString());}
    const days=rangeOf(url.searchParams.get('days')),now=Date.now(),filter=filterOf(url.searchParams);
-   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailStats:await mailStats(env.DB,user.id,w,p),mailDiagnostics:await mailDiagnostics(env.DB,user.id,w,p),manualIncidents:await managedIncidents(env.DB,user.id,w,p),mailReady:!!mailConfig(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p),emailVerified:await verified(env,user),identityReady:!!identityConfig(env)}:{};
+   const extra=path==='/overview'?{days,now,hours:await projectHours(env.DB,user.id,w,p,days,now),open:await incidentCount(env.DB,user.id,w,p)}:path==='/monitors'?{filter,paging:paginate(monitors,filter)}:path==='/status-pages'?{pages:await pages(env.DB,user.id,w,p),components:await components(env.DB,user.id,w,p),subscriberStats:await subscriberStats(env.DB,user.id,w,p),mailStats:await mailStats(env.DB,user.id,w,p),mailDiagnostics:await mailDiagnostics(env.DB,user.id,w,p),manualIncidents:await managedIncidents(env.DB,user.id,w,p),mailReady:!!mailConfig(env),receiptsReady:receiptsReady(env)}:path==='/settings'?{team:await teamMembers(env.DB,user.id,w),invites:await invites(env.DB,user.id,w),sessions:await sessions(env,user),userId:user.id,apiKeys:await keys(env.DB,user.id,w,p),audit:await auditEvents(env.DB,user.id,w,p),emailVerified:await verified(env,user),identityReady:!!identityConfig(env)}:{};
    return respond(dashboard(path.slice(1),user.email,workspaces,workspace,projects,project,monitors,undefined,enabled(env),extra));
   }
   return error('Not found',404);

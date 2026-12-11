@@ -8,7 +8,7 @@ import {resolve,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
-export const secretNames=['AUTH_PEPPER','SIGNUP_CODE','TOTP_ENCRYPTION_KEY','AUTH_MAIL_KEY','AUTH_TOKEN_SECRET','GITHUB_CLIENT_SECRET','PROBE_TOKEN','HTTP_REQUEST_PROFILES','ALERT_DESTINATIONS','STATUS_MAIL_KEY','STATUS_TOKEN_SECRET','PUSH_VAPID_JWK'];
+export const secretNames=['AUTH_PEPPER','SIGNUP_CODE','TOTP_ENCRYPTION_KEY','AUTH_MAIL_KEY','AUTH_TOKEN_SECRET','GITHUB_CLIENT_SECRET','PROBE_TOKEN','HTTP_REQUEST_PROFILES','ALERT_DESTINATIONS','STATUS_MAIL_KEY','STATUS_TOKEN_SECRET','STATUS_WEBHOOK_SECRET','PUSH_VAPID_JWK'];
 export const baseConfig=JSON.parse(readFileSync(join(root,'wrangler.jsonc'),'utf8'));
 const defaults={WORKER_NAME:baseConfig.name,D1_DATABASE_NAME:baseConfig.d1_databases[0].database_name,D1_DATABASE_ID:'',...baseConfig.vars,...Object.fromEntries(secretNames.map(k=>[k,'']))};
 const production=join(root,'.env.statuskit'),local=join(root,'.dev.vars');
@@ -48,10 +48,12 @@ export function deploymentConfig(v){
  if(cfg.vars.CONSOLE_ORIGIN){const u=new URL(cfg.vars.CONSOLE_ORIGIN);if(u.protocol!=='https:'||u.origin!==cfg.vars.CONSOLE_ORIGIN)throw Error('Console origin must be exact HTTPS without trailing slash.');if(Object.hasOwn(JSON.parse(cfg.vars.STATUS_DOMAINS),u.hostname))throw Error('The console origin cannot be a public status hostname.')}
  if((cfg.vars.REQUIRE_VERIFIED_EMAIL==='true'||cfg.vars.AUTH_MAIL_FROM)&&(!cfg.vars.AUTH_MAIL_FROM||!secrets.AUTH_MAIL_KEY||(secrets.AUTH_TOKEN_SECRET??'').length<32||!cfg.vars.CONSOLE_ORIGIN))throw Error('Required email verification needs working email configuration.');
  if(cfg.vars.GITHUB_CLIENT_ID&&(!cfg.vars.CONSOLE_ORIGIN||!secrets.GITHUB_CLIENT_SECRET))throw Error('GitHub OAuth requires client secret and HTTPS console origin.');
+ if(cfg.vars.STATUS_RECEIPTS_ENABLED==='true'&&(!cfg.vars.STATUS_MAIL_FROM||!cfg.vars.STATUS_ORIGIN||!secrets.STATUS_MAIL_KEY||(secrets.STATUS_TOKEN_SECRET??'').length<32||!validWebhookSecret(secrets.STATUS_WEBHOOK_SECRET??'')))throw Error('Status email receipts require email configuration and a Resend webhook signing secret.');
  if(cfg.vars.PUSH_ENABLED==='true'&&(!secrets.PUSH_VAPID_JWK||!cfg.vars.PUSH_SUBJECT||cfg.vars.ALERTS_ENABLED!=='true'))throw Error('Web Push needs VAPID key and contact.');
  if((cfg.vars.PROBE_URL||cfg.vars.REGION_PROBES!=='{}')&&!secrets.PROBE_TOKEN)throw Error('Probe requires an authentication token.');
  return {config:cfg,secrets};
 }
+const validWebhookSecret=v=>/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(v)&&v.length<=256&&Buffer.from(v.slice(6),'base64').length>=16&&Buffer.from(v.slice(6),'base64').length<=128;
 const validEmail=v=>/^[^\s@]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$/.test(v);
 const validOrigin=v=>{try{const u=new URL(v);return u.protocol==='https:'&&u.origin===v}catch{return false}};
 const validJson=(v,type)=>{try{const x=JSON.parse(v);return type==='array'?Array.isArray(x):!!x&&typeof x==='object'&&!Array.isArray(x)}catch{return false}};
@@ -140,7 +142,8 @@ async function interactive(){
    await field('STATUS_MAIL_FROM','Resend verified status sender',validEmail);
    await secret('STATUS_MAIL_KEY','Status email Resend API key',token);
    await secret('STATUS_TOKEN_SECRET','Status subscriber token secret',x=>x.length>=32,generated,fresh||!v.STATUS_TOKEN_SECRET);
-  }else{v.STATUS_MAIL_FROM='';v.STATUS_ORIGIN=''}
+   if(await flag('STATUS_RECEIPTS_ENABLED','Enable signed Resend delivery receipt webhooks?'))await secret('STATUS_WEBHOOK_SECRET','Resend webhook signing secret (whsec_...)',validWebhookSecret);
+  }else{v.STATUS_MAIL_FROM='';v.STATUS_ORIGIN='';v.STATUS_RECEIPTS_ENABLED='false'}
   if(await flag('PUSH_ENABLED','Enable optional browser push notifications?')){
    if(v.ALERTS_ENABLED!=='true'){
     if(await yes('Enable global notification processing for Web Push?',true))v.ALERTS_ENABLED='true';

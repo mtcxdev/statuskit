@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0025_subscriber_preferences.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0026_mail_observability.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0027_subscriber_admin.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0028_subscription_onboarding.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0021_escalation_tiers.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0022_dependency_chains.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0023_incident_mail.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0024_manual_public_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0025_subscriber_preferences.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0026_mail_observability.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0027_subscriber_admin.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0028_subscription_onboarding.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0029_status_mail_receipts.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -1370,4 +1370,84 @@ test('resend respects durable cap, near-expiry window, confirmation and publicat
  const token=await tokenFor(f.env.STATUS_TOKEN_SECRET,id,'confirm');
  assert.equal((await post(f.env,f.p.path+'/confirm',{token})).status,200);assert.equal(count(),0);
  await mailTick(f.env,f.fetcher);assert.equal(f.jobs.length,0);
+});
+
+const receiptSecret='whsec_'+Buffer.alloc(32,7).toString('base64');
+const receiptEnv=env=>({...env,STATUS_RECEIPTS_ENABLED:'true',STATUS_WEBHOOK_SECRET:receiptSecret});
+const providerId=()=>crypto.randomUUID();
+async function signedReceipt(env,event,opts={}){
+ const raw=typeof event==='string'?event:JSON.stringify(event),timestamp=String(opts.timestamp??Math.floor(Date.now()/1000)),id='msg_'+crypto.randomUUID().replaceAll('-','');
+ const key=await crypto.subtle.importKey('raw',Buffer.from(receiptSecret.slice(6),'base64'),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const sig=Buffer.from(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(id+'.'+timestamp+'.'+raw))).toString('base64');
+ return handle(new Request(url+'/api/status-mail/receipts',{method:'POST',headers:{'content-type':'application/json','svix-id':id,'svix-timestamp':timestamp,'svix-signature':'v1,'+(opts.invalid?'A'.repeat(43)+'=':sig)},body:raw}),env);
+}
+function deliveryEvent(job,provider,type='email.delivered',email='reader@example.com',extras={}){
+ return {type,created_at:new Date().toISOString(),data:{email_id:provider,tags:{statuskit_job:job},to:[email],...extras}};
+}
+test('signed status receipt validation rejects tampering, stale timestamps, oversized body and unrelated recipients',async()=>{
+ const f=await incidentMailFixture(),env=receiptEnv(f.env);await f.subscriptions(1);
+ await post(f.env,f.p.path+'/subscribe',{email:'reader@example.com'});
+ await mailTick(env,f.fetcher);assert.equal(f.jobs.length,1);
+ const job=f.jobs[0].tags.find(t=>t.name==='statuskit_job').value,provider=providerId(),event=deliveryEvent(job,provider);
+ assert.equal((await signedReceipt(f.env,event)).status,404);
+ assert.equal((await signedReceipt({...env,STATUS_WEBHOOK_SECRET:''},event)).status,503);
+ assert.equal((await signedReceipt(env,event,{invalid:true})).status,400);
+ assert.equal((await signedReceipt(env,event,{timestamp:Math.floor(Date.now()/1000)-301})).status,400);
+ assert.equal((await signedReceipt(env,'x'.repeat(33000))).status,413);
+ assert.equal((await signedReceipt(env,deliveryEvent(job,provider,'email.delivered','other@example.com'))).status,200);
+ assert.equal(f.db.prepare('SELECT receipt_state FROM status_mail WHERE id=?').get(job).receipt_state,'');
+ assert.equal((await signedReceipt(env,event)).status,200);
+ const q=f.db.prepare('SELECT * FROM status_mail WHERE id=?').get(job);assert.equal(q.receipt_state,'delivered');assert.equal(q.provider_email_id,provider);
+ assert.equal((await signedReceipt(env,event)).status,200);assert.equal(f.db.prepare('SELECT due_at FROM status_mail WHERE id=?').get(job).due_at,q.due_at);
+ assert.equal((await signedReceipt(env,deliveryEvent(job,provider,'email.delivery_delayed'))).status,200);
+ assert.equal(f.db.prepare('SELECT receipt_state FROM status_mail WHERE id=?').get(job).receipt_state,'delivered');
+ assert.equal((await signedReceipt(env,deliveryEvent(job,providerId(),'email.complained'))).status,200);
+ assert.equal(f.db.prepare('SELECT suppressed_at FROM status_subscribers').get().suppressed_at,null);
+});
+test('permanent bounce suppresses only correlated subscription and cancels queued mail; temporary bounce does not suppress',async()=>{
+ const f=await incidentMailFixture(),env=receiptEnv(f.env);await f.subscriptions(1);
+ const reader=f.subscriber('reader@example.com',true),other=f.subscriber('keep@example.com',true);
+ const {postUpdate,requestPreferences,mailStats}=await import('../src/status-communications.ts'),u=f.db.prepare('SELECT created_by FROM workspaces WHERE id=?').get(f.s.w).created_by,now=Date.now();
+ await postUpdate(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Notice',body:'Public',phase:'investigating'},now);
+ await mailTick(env,f.fetcher);assert.equal(f.jobs.length,2);
+ const job=f.jobs.find(j=>j.to[0]==='reader@example.com').tags[0].value,provider=providerId();
+ await signedReceipt(env,deliveryEvent(job,provider,'email.bounced','reader@example.com',{bounce:{type:'Temporary',message:'private diagnostic'}}));
+ assert.equal(f.db.prepare('SELECT suppressed_at FROM status_subscribers WHERE id=?').get(reader).suppressed_at,null);
+ await requestPreferences(env,f.p.slug,'reader@example.com');
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE subscriber_id=? AND state='pending'").get(reader).n,1);
+ await signedReceipt(env,deliveryEvent(job,provider,'email.bounced','reader@example.com',{bounce:{type:'Permanent',message:'private diagnostic'}}));
+ const s=f.db.prepare('SELECT * FROM status_subscribers WHERE id=?').get(reader);assert.equal(s.suppression_reason,'hard_bounced');
+ assert.equal(f.db.prepare('SELECT suppressed_at FROM status_subscribers WHERE id=?').get(other).suppressed_at,null);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE subscriber_id=? AND state IN ('pending','sending')").get(reader).n,0);
+ await signedReceipt(env,deliveryEvent(job,provider,'email.complained'));
+ await signedReceipt(env,deliveryEvent(job,provider,'email.delivered'));
+ assert.equal(f.db.prepare('SELECT suppression_reason FROM status_subscribers WHERE id=?').get(reader).suppression_reason,'complained');
+ assert.equal(f.db.prepare('SELECT receipt_state FROM status_mail WHERE id=?').get(job).receipt_state,'complained');
+ await postUpdate(f.env.DB,u,f.s.w,f.s.p,f.p.id,{title:'Next',body:'Public',phase:'resolved'},now+300001);
+ await requestPreferences(env,f.p.slug,'reader@example.com',now+3600001);
+ assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM status_mail WHERE subscriber_id=? AND state='pending'").get(reader).n,0);
+ const stat=(await mailStats(f.env.DB,u,f.s.w,f.s.p))[0];assert.equal(stat.suppressed_subscribers,1);assert.equal(stat.delivery_failed,1);
+ const html=await(await get(env,'/status-pages?'+new URLSearchParams(f.s),f.c)).text();assert.match(html,/1 suppressed subscribers/);assert.ok(!html.includes('private diagnostic'));assert.ok(!html.includes(provider));
+});
+test('receipt arriving during provider request fences the send lease and blocks retry',async()=>{
+ const f=await incidentMailFixture(),env=receiptEnv(f.env);await f.subscriptions(1);
+ await post(env,f.p.path+'/subscribe',{email:'reader@example.com'});
+ await mailTick(env,async(_url,init)=>{
+  const payload=JSON.parse(init.body),job=payload.tags[0].value;
+  assert.equal((await signedReceipt(env,deliveryEvent(job,providerId()))).status,200);
+  throw Error('simulated lost provider response');
+ });
+ const q=f.db.prepare('SELECT * FROM status_mail').get();assert.equal(q.state,'sent');assert.equal(q.receipt_state,'delivered');assert.equal(q.attempts,1);assert.equal(q.lease,null);
+ await mailTick(env,async()=>{throw Error('must not retry')});assert.equal(f.db.prepare('SELECT attempts FROM status_mail').get().attempts,1);
+});
+test('suppressed pending signup stays blocked until explicit subscriber removal',async()=>{
+ const f=await incidentMailFixture(),env=receiptEnv(f.env);await f.subscriptions(1);
+ await post(env,f.p.path+'/subscribe',{email:'reader@example.com'});await mailTick(env,f.fetcher);
+ const job=f.jobs[0].tags[0].value;
+ await signedReceipt(env,deliveryEvent(job,providerId(),'email.suppressed'));
+ const old=f.db.prepare('SELECT * FROM status_subscribers').get();assert.equal(old.suppression_reason,'suppressed');
+ const {subscribe,resendConfirmation}=await import('../src/status-communications.ts'),now=Date.now()+86400001;
+ await mailTick(env,f.fetcher,now);await subscribe(env,f.p.slug,old.email,now);await resendConfirmation(env,f.p.slug,old.email,now);
+ assert.equal(f.db.prepare('SELECT id FROM status_subscribers').get().id,old.id);
+ assert.equal(f.jobs.length,1);
 });

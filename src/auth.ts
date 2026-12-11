@@ -1,3 +1,4 @@
+import {factorOf,consumeFactor} from './totp.ts';
 import {stmt,run,batch,type Env} from './db.ts';
 const enc=new TextEncoder();
 export const ITERATIONS=100000,SESSION_MS=8*3600*1000;
@@ -37,12 +38,13 @@ export async function session(req:Request,env:Env):Promise<Session|null>{
  const token=readCookie(req);if(!token)return null;
  return stmt(env.DB,'SELECT u.id,u.email,s.hash,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>?',await digest(token),Date.now()).first<Session>();
 }
-async function issue(env:Env,id:string,expectedHash:string){
+async function issue(env:Env,id:string,expectedHash:string,generation:string|null=null){
  const token=random(32),hash=await digest(token),now=Date.now();
+ const gate="COALESCE((SELECT generation FROM account_factors WHERE user_id=?),'')=?";
  const results=await batch(env.DB,[
  stmt(env.DB,'DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE expires_at<=? LIMIT 100)',now),
- stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=?) AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id,expectedHash,id),
- stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=?',hash,now+SESSION_MS,id,expectedHash)
+ stmt(env.DB,'DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND password_hash=? AND '+gate+') AND hash NOT IN (SELECT hash FROM sessions WHERE user_id=? ORDER BY expires_at DESC,hash DESC LIMIT 9)',id,id,expectedHash,id,generation??'',id),
+ stmt(env.DB,'INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password_hash=? AND '+gate,hash,now+SESSION_MS,id,expectedHash,id,generation??'')
  ]);return results[2].meta?.changes?token:null;
 }
 export async function attempt(env:Env,email:string,req:Request,namespace='auth'){
@@ -69,5 +71,7 @@ export async function authenticate(req:Request,env:Env,input:Record<string,unkno
  const row=await stmt(env.DB,'SELECT id,salt,password_hash,iterations FROM users WHERE email=?',email).first<{id:string;salt:string;password_hash:string;iterations:number}>();
  const hash=await hashPassword(password,row?.salt??'0'.repeat(64),env.AUTH_PEPPER!,row?.iterations??ITERATIONS);
  if(!row||!await equal(hash,row.password_hash))return invalid;
- const token=await issue(env,row.id,row.password_hash);return token?{token}:invalid;
+ const factor=await factorOf(env,row.id);
+ if(factor&&!await consumeFactor(env,row.id,row.password_hash,factor,input.factor))return {status:400,error:'Invalid credentials or authenticator/recovery code'};
+ const token=await issue(env,row.id,row.password_hash,factor?.generation??null);return token?{token}:invalid;
 }

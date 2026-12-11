@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -709,4 +709,78 @@ test('changing password invalidates an outstanding recovery challenge',async()=>
  assert.equal((await post(env,'/account/password',{current_password:PASSWORD,new_password:next,confirm_password:next},c)).status,303);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_challenges').get().n,0);
  assert.equal((await post(env,'/reset',{token,new_password:'other-password-123456',confirm_password:'other-password-123456'})).status,400);
+});
+
+const factorEnv={TOTP_ENCRYPTION_KEY:'a'.repeat(64)};
+function fromBase32(s){let n=0,bits=0,out=[];for(const c of s){n=(n<<5)|'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);bits+=5;if(bits>=8){bits-=8;out.push((n>>>bits)&255)}}return Uint8Array.from(out)}
+async function enroll(env,db,c,password=PASSWORD){
+ const r=await post(env,'/account/totp/start',{password},c);assert.equal(r.status,200,await r.clone().text());
+ const html=await r.text(),secret=html.match(/<pre>([A-Z2-7]{32})<\/pre>/)?.[1],generation=html.match(/name="generation" value="([a-f0-9]{32})"/)?.[1];
+ assert.ok(secret&&generation);
+ const {totp}=await import('../src/totp.ts'),code=await totp(fromBase32(secret),Math.floor(Date.now()/30000));
+ const enable=await post(env,'/account/totp/enable',{generation,factor:code},c);assert.equal(enable.status,200,await enable.clone().text());
+ const codes=(await enable.text()).match(/<pre>([a-f0-9\n]{329})<\/pre>/)?.[1]?.split('\n');assert.equal(codes?.length,10);
+ return {secret,generation,code,codes};
+}
+const factorLogin=(env,factor,password=PASSWORD,extra={})=>post(env,'/auth/login',{email:'a@example.test',password,factor},'',extra);
+test('TOTP RFC 6238 SHA-1 vectors and Base32 encoding',async()=>{
+ const {totp,base32}=await import('../src/totp.ts'),secret=new TextEncoder().encode('12345678901234567890');
+ assert.equal(base32(new TextEncoder().encode('foo')),'MZXW6');
+ for(const [time,want] of [[59,'94287082'],[1111111109,'07081804'],[1111111111,'14050471'],[1234567890,'89005924'],[2000000000,'69279037'],[20000000000,'65353130']])assert.equal(await totp(secret,Math.floor(time/30),8),want);
+});
+test('TOTP enrolls only after password and code; secrets and recovery codes protected at rest',async()=>{
+ const {env,db}=fixture(factorEnv),c=await register(env),s=await workspace(env,c),key=await apiKey(env,c,s);
+ assert.equal((await post(env,'/account/totp/start',{password:'wrong-password'},c)).status,400);
+ assert.equal((await post(env,'/account/totp/enable',{generation:'a'.repeat(32),factor:'123456'},c)).status,400);
+ const f=await enroll(env,db,c),row=db.prepare('SELECT * FROM account_factors').get();
+ assert.equal(row.generation,f.generation);assert.match(row.secret_box,/^[a-f0-9]{24}\.[a-f0-9]{72}$/);
+ for(const code of f.codes)assert.ok(!JSON.stringify(row).includes(code));assert.ok(!JSON.stringify(row).includes(f.secret));
+ assert.equal(JSON.parse(row.recovery_hashes).length,10);assert.equal(db.prepare('SELECT COUNT(*) AS n FROM factor_enrollment').get().n,0);
+ assert.equal((await get(env,'/api/workspaces',c)).status,401);assert.equal((await apiRequest(env,key,'/project')).status,401);
+ assert.equal((await factorLogin(env,undefined)).status,400);
+ assert.equal((await factorLogin(env,f.code)).status,400);
+ const login=await factorLogin(env,f.codes[0]);assert.equal(login.status,303);
+ assert.equal((await factorLogin(env,f.codes[0])).status,400);assert.equal(JSON.parse(db.prepare('SELECT recovery_hashes FROM account_factors').get().recovery_hashes).length,9);
+});
+test('TOTP code replay is blocked across sessions; fresh code is accepted',async()=>{
+ const {env,db}=fixture(factorEnv),c=await register(env),f=await enroll(env,db,c);
+ const {totp}=await import('../src/totp.ts');
+ const step=Math.floor(Date.now()/30000),fresh=await totp(fromBase32(f.secret),step+1);
+ const a=await factorLogin(env,fresh);assert.equal(a.status,303);
+ assert.equal((await factorLogin(env,fresh)).status,400);
+ assert.equal(db.prepare('SELECT last_step FROM account_factors').get().last_step,step+1);
+});
+test('enrollment is bound to the original session, expires and does not enable on GET',async()=>{
+ const {env,db}=fixture(factorEnv),c=await register(env),other=cookieOf(await factorLogin(env,undefined));
+ const html=await (await post(env,'/account/totp/start',{password:PASSWORD},c)).text(),generation=html.match(/name="generation" value="([a-f0-9]{32})"/)[1],secret=html.match(/<pre>([A-Z2-7]{32})<\/pre>/)[1];
+ const {totp}=await import('../src/totp.ts'),code=await totp(fromBase32(secret),Math.floor(Date.now()/30000));
+ assert.equal((await get(env,'/account/totp/enable?generation='+generation,c)).status,404);
+ assert.equal((await post(env,'/account/totp/enable',{generation,factor:code},other)).status,400);
+ db.prepare('UPDATE factor_enrollment SET expires_at=0').run();
+ assert.equal((await post(env,'/account/totp/enable',{generation,factor:code},c)).status,400);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_factors').get().n,0);
+});
+test('disabling TOTP needs password and fresh factor and revokes sessions and API keys',async()=>{
+ const {env,db}=fixture(factorEnv),c=await register(env),s=await workspace(env,c),f=await enroll(env,db,c),active=cookieOf(await factorLogin(env,f.codes[0])),key=await apiKey(env,active,s);
+ assert.equal((await post(env,'/account/totp/disable',{password:PASSWORD,factor:f.codes[0]},active)).status,400);
+ assert.equal((await post(env,'/account/totp/disable',{password:'wrong-password',factor:f.codes[1]},active)).status,400);
+ assert.equal((await post(env,'/account/totp/disable',{password:PASSWORD,factor:f.codes[1]},active)).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM account_factors').get().n,0);
+ assert.equal((await get(env,'/api/workspaces',active)).status,401);assert.equal((await apiRequest(env,key,'/project')).status,401);
+ assert.equal((await factorLogin(env,undefined)).status,303);
+});
+test('password recovery preserves TOTP and does not issue an authenticated session',async()=>{
+ const {env,db}=fixture({...factorEnv,...identityEnv}),c=await register(env);
+ await post(env,'/account/verify/request',{},c);await post(env,'/account/verify',{token:await identityToken(db,env,'verify')},c);
+ const f=await enroll(env,db,c);
+ await post(env,'/forgot',{email:'a@example.test'});const token=await identityToken(db,env,'reset'),next='reset-password-123456';
+ assert.equal((await post(env,'/reset',{token,new_password:next,confirm_password:next})).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sessions').get().n,0);assert.equal(db.prepare('SELECT generation FROM account_factors').get().generation,f.generation);
+ assert.equal((await factorLogin(env,undefined,next)).status,400);assert.equal((await factorLogin(env,f.codes[0],next)).status,303);
+});
+test('unavailable encryption key never bypasses configured factor',async()=>{
+ const {env,db}=fixture(factorEnv),c=await register(env),f=await enroll(env,db,c);
+ delete env.TOTP_ENCRYPTION_KEY;
+ assert.equal((await factorLogin(env,undefined)).status,400);assert.equal((await factorLogin(env,'123456')).status,400);
+ assert.equal((await factorLogin(env,f.codes[0])).status,303);
 });

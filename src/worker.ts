@@ -1,3 +1,5 @@
+import {factorConfigured,factorOf,startFactor,enableFactor,disableFactor} from './totp.ts';
+import {factorPage} from './ui.ts';
 import {identityConfig,requireVerified,verified,requestChallenge,confirmEmail,resetPassword} from './identity.ts';
 import {identityPage} from './ui.ts';
 import {scheduled} from './scheduler.ts';
@@ -76,7 +78,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(!configured(env)||!env.DB)return json({ok:false},503);
   try{
    // Check binding and expected schema columns without reading or exposing tenant records.
-   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1)) AS ready").first();
+   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1)) AS ready").first();
    return json({ok:true});
   }catch{return json({ok:false},503)}
  }
@@ -152,6 +154,26 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    return await confirmEmail(env,user,b.token)?redirect('/overview'):respond(identityPage('verify','','Verification unavailable, expired or invalid',user.email),400);
   }
   if(requireVerified(env)&&!await verified(env,user))return path.startsWith('/api/')?json({error:'Email verification required'},403):redirect('/account/verify');
+  if(path==='/account/totp'||path.startsWith('/account/totp/')){
+   if(method==='GET'&&path==='/account/totp'){
+    const f=await factorOf(env,user.id);
+    return respond(factorPage(f?'enabled':factorConfigured(env)?'start':'unavailable'));
+   }
+   if(method!=='POST')return error('Not found',404);
+   const b=await input(req);
+   if(path==='/account/totp/start'){
+    const p=await startFactor(req,env,user,b.password);
+    return p?respond(factorPage('confirm',p)):error('Two-factor enrollment unavailable or invalid password',400);
+   }
+   if(path==='/account/totp/enable'){
+    const codes=await enableFactor(req,env,user,b.generation,b.factor);
+    return codes?respond(factorPage('codes',{codes}),200,'text/html; charset=utf-8',{'set-cookie':cookie('',0)}):error('Enrollment expired or invalid code. Restart enrollment.',400);
+   }
+   if(path==='/account/totp/disable'){
+    return await disableFactor(req,env,user,b)?redirect('/login',{'set-cookie':cookie('',0)}):error('Invalid credentials or factor',400);
+   }
+   return error('Not found',404);
+  }
   if(method==='GET'&&path==='/join')return respond(acceptPage());
   if(method==='POST'&&path==='/join'){
    const body=await input(req),w=await acceptInvite(env.DB,user.id,body.token);

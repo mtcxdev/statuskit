@@ -42,3 +42,5 @@
 - Fix real browser form login by using strict-origin referrer policy while retaining same-origin CSRF checks; temporary Chromium inspection passed and harness removed.
 
 - Feature-parity 9A: optional verified-email gate, verified-address password recovery, leased account email queue and session/API key revocation on reset.
+
+- Feature-parity 9B-1: encrypted TOTP, session-bound enrollment, replay prevention, single-use recovery codes, credential revocation on factor changes.

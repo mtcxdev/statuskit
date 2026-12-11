@@ -55,3 +55,5 @@ Final 8C verification: 317/317 source tests, locked install, zero npm-reported v
 9A: Apply migration 0014; verify configured account mail and real browser verification/reset before requiring verification in production. The new account mail queue is bounded; remeasure communications cron limits. No live account email sent by development tests.
 
 9A CI at 318c20b: 325/325 source tests, locked audit, strict typecheck, bundle, 14 disposable local D1 migrations and existing runtime smoke passed ([run 48762310809](https://github.com/mtcxdev/statuskit/actions/runs/48762310809)). Live identity mail and actual browser verification/reset remain open.
+
+9B-1: Apply 0015 and verify TOTP enrollment, login/replay, recovery, disabling and password reset using a real browser/authenticator. Back up the independent encryption key securely. No production credentials used.

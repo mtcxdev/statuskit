@@ -11,3 +11,6 @@ ALERT_DESTINATIONS="{}"
 # Optional account verification and recovery. Requires exact HTTPS CONSOLE_ORIGIN.
 AUTH_MAIL_KEY=""
 AUTH_TOKEN_SECRET=""
+
+# Optional TOTP: 32 random bytes as lowercase hex; back up securely.
+TOTP_ENCRYPTION_KEY=""

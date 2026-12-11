@@ -1,3 +1,4 @@
+import {cleanFactors} from './totp.ts';
 import {identityTick} from './identity.ts';
 import {tick} from './checks.ts';
 import {alertTick} from './alerts.ts';
@@ -21,7 +22,7 @@ export async function scheduled(event:{cron?:string},env:Env){
  if(task==='checks')return void await tick(env);
  if(task==='incidents')return void await alertTick(env);
  if(task==='objectives')return void await sloTick(env);
- const jobs=task==='communications'?[()=>identityTick(env),()=>mailTick(env),()=>pushTick(env)]:[()=>cleanInvites(env.DB),()=>cleanKeys(env.DB),()=>pruneAudit(env.DB)];
+ const jobs=task==='communications'?[()=>identityTick(env),()=>mailTick(env),()=>pushTick(env)]:[()=>cleanInvites(env.DB),()=>cleanKeys(env.DB),()=>pruneAudit(env.DB),()=>cleanFactors(env)];
  // Keep independent failures observable without starting all queues at once.
  let failed=false;
  for(const job of jobs){try{await job()}catch{failed=true}}

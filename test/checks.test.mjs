@@ -9,7 +9,7 @@ const target='https://example.com/health',now=Date.now();
 const settings={MONITORING_ENABLED:'true',HTTP_TARGETS:JSON.stringify([target])};
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0011_advanced_monitoring.sql','0017_slow_response.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0011_advanced_monitoring.sql','0017_slow_response.sql','0018_dns_policy.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const user='a'.repeat(32),w='b'.repeat(32),p='c'.repeat(32);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(user,'owner@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'Workspace',user,now);
@@ -37,7 +37,7 @@ test('keyword matches case sensitively',async()=>{assert.equal((await execute(mo
 test('keyword body bounded',async()=>assert.equal((await execute(monitor({keyword:'x'}),settings,async()=>new Response('x'.repeat(65537)))).code,'response_limit'));
 test('network rejection recorded as failure',async()=>assert.equal((await execute(monitor(),settings,async()=>{throw Error('sensitive detail')})).code,'network_error'));
 test('timeout aborts request',async()=>{const r=await execute(monitor({timeout_ms:5}),settings,async(_u,i)=>new Promise((_,reject)=>i.signal.addEventListener('abort',()=>reject(Error('aborted')))));assert.equal(r.code,'timeout')});
-for(const [name,payload,expected] of [['answer',{Status:0,Answer:[{type:1,data:'1.2.3.4'}]},'up'],['no answer',{Status:0,Answer:[]},'down'],['NXDOMAIN',{Status:3},'down'],['SERVFAIL',{Status:2},'unknown'],['missing status',{},'unknown']])test('DNS '+name,async()=>{const r=await execute(monitor({type:'dns',target:'example.com'}),settings,async(u,i)=>{assert.equal(u.origin,'https://cloudflare-dns.com');assert.equal(u.searchParams.get('type'),'A');assert.equal(i.redirect,'manual');return Response.json(payload)});assert.equal(r.status,expected)});
+for(const [name,payload,expected] of [['answer',{Status:0,Answer:[{name:'example.com.',type:1,data:'1.2.3.4'}]},'up'],['no answer',{Status:0,Answer:[]},'down'],['NXDOMAIN',{Status:3},'down'],['SERVFAIL',{Status:2},'unknown'],['missing status',{},'unknown']])test('DNS '+name,async()=>{const r=await execute(monitor({type:'dns',target:'example.com'}),settings,async(u,i)=>{assert.equal(u.origin,'https://cloudflare-dns.com');assert.equal(u.searchParams.get('type'),'A');assert.equal(i.redirect,'manual');return Response.json(payload)});assert.equal(r.status,expected)});
 test('DNS resolver HTTP error is unknown',async()=>assert.equal((await execute(monitor({type:'dns',target:'example.com'}),settings,async()=>new Response('',{status:503}))).status,'unknown'));
 test('heartbeat grace boundary',async()=>{const m=monitor({type:'heartbeat',heartbeat_at:now-60000-GRACE_MS});assert.equal((await execute(m,settings,good,now)).status,'up');assert.equal((await execute(m,settings,good,now+1)).status,'down')});
 test('heartbeat absence is a failed observation',async()=>assert.equal((await execute(monitor({type:'heartbeat'}),settings,good,now)).code,'heartbeat_missing'));

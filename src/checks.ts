@@ -1,3 +1,4 @@
+import {defaultDns,dnsOwner,parseDnsPolicy,evaluateDns} from './dns.ts';
 import {parsePlan,validPlan,runPlan} from './advanced.ts';
 import {mcpCheck} from './mcp.ts';
 import {regionalCheck,regionConfig} from './regions.ts';
@@ -8,7 +9,7 @@ export const activeTypes=['http','dns','heartbeat','evm','solana','domain','mcp'
 export const enabled=(env:Env)=>env.MONITORING_ENABLED==='true';
 export const GRACE_MS=60000,MAX_PER_TICK=4,LEASE_MS=120000,MAX_RESPONSE=65536;
 export type CheckResult={status:'up'|'down'|'unknown';latency_ms:number|null;code:string;regions?:{id:string;status:'up'|'down'|'unknown';latency_ms:number|null;code:string}[]};
-export interface ScheduledMonitor {id:string;project_id?:string;type:string;target:string;interval_seconds:number;timeout_ms:number;keyword:string;http_plan?:string;slow_ms?:number|null;next_check_at:number;lease_id:string;heartbeat_at:number|null}
+export interface ScheduledMonitor {id:string;project_id?:string;type:string;target:string;interval_seconds:number;timeout_ms:number;keyword:string;http_plan?:string;slow_ms?:number|null;dns_policy?:string;next_check_at:number;lease_id:string;heartbeat_at:number|null}
 type Fetcher=(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;
 const result=(status:CheckResult['status'],code:string,latency_ms:number|null=null):CheckResult=>({status,code,latency_ms});
 export function dnsName(value:string){
@@ -32,7 +33,7 @@ export function approved(raw:string,env:Env){
  }catch{return null}
 }
 export function activationAllowed(m:{type:string;target:string},env:Env){
- return enabled(env)&&(['http','evm','solana','mcp'].includes(m.type)?!!approved(m.target,env):m.type==='dns'?!!dnsName(m.target):m.type==='domain'?!!dnsName(m.target)&&!!rdapEndpoint(m.target,env,safeURL):m.type==='heartbeat'?true:!!probeEndpoint(m.type,m.target,env,safeURL));
+ return enabled(env)&&(['http','evm','solana','mcp'].includes(m.type)?!!approved(m.target,env):m.type==='dns'?!!dnsOwner(m.target):m.type==='domain'?!!dnsName(m.target)&&!!rdapEndpoint(m.target,env,safeURL):m.type==='heartbeat'?true:!!probeEndpoint(m.type,m.target,env,safeURL));
 }
 async function boundedBody(r:Response,limit=MAX_RESPONSE){
  const reader=r.body?.getReader();if(!reader)return '';
@@ -67,15 +68,13 @@ export async function execute(m:ScheduledMonitor,env:Env,fetcher:Fetcher=fetch,n
    return result('up',code,elapsed());
   }
   if(m.type==='dns'){
-   const name=dnsName(m.target);if(!name)return result('unknown','invalid_dns_name');
-   const u=new URL('https://cloudflare-dns.com/dns-query');u.searchParams.set('name',name);u.searchParams.set('type','A');
+   const name=dnsOwner(m.target);if(!name)return result('unknown','invalid_dns_name');
+   const policy=parseDnsPolicy(m.dns_policy??defaultDns);if(!policy)return result('unknown','dns_policy_invalid');
+   const u=new URL('https://cloudflare-dns.com/dns-query');u.searchParams.set('name',name);u.searchParams.set('type',policy.type);
    const r=await fetcher(u,{method:'GET',redirect:'manual',cache:'no-store',headers:{accept:'application/dns-json'},signal:controller.signal});
    if(!r.ok){discard(r);return result('unknown','resolver_http_error',elapsed())}
    let data;try{data=JSON.parse(await boundedBody(r))}catch(e){if(timedOut)throw e;return result('unknown','resolver_invalid_response',elapsed())}
-   if(data?.Status===3)return result('down','dns_nxdomain',elapsed());
-   if(data?.Status!==0)return result('unknown','resolver_failure',elapsed());
-   if(!Array.isArray(data.Answer)||!data.Answer.some((a:unknown)=>a&&typeof a==='object'&&(a as {type?:number}).type===1))return result('down','dns_no_a_record',elapsed());
-   return result('up','dns_a_record',elapsed());
+   return evaluateDns(data,name,policy,elapsed());
   }
   if(m.type==='mcp'){const url=approved(m.target,env);return url?await mcpCheck(url,env,fetcher,controller.signal):result('unknown','target_not_approved')}
   return await extended(m,env,fetcher,controller.signal,approved,safeURL,now);
@@ -83,12 +82,13 @@ export async function execute(m:ScheduledMonitor,env:Env,fetcher:Fetcher=fetch,n
  finally{clearTimeout(timer)}
 }
 export async function activate(db:Database,env:Env,user:string,w:string,p:string,id:string,keyword:unknown){
- const m=await stmt(db,"SELECT n.type,n.target,n.http_plan FROM monitors n JOIN memberships a ON a.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND a.user_id=? AND a.role IN ('owner','admin','member') AND n.state IN ('draft','paused')",id,w,p,user).first<{type:string;target:string;http_plan:string}>();
+ const m=await stmt(db,"SELECT n.type,n.target,n.http_plan,n.dns_policy FROM monitors n JOIN memberships a ON a.workspace_id=n.workspace_id WHERE n.id=? AND n.workspace_id=? AND n.project_id=? AND a.user_id=? AND a.role IN ('owner','admin','member') AND n.state IN ('draft','paused')",id,w,p,user).first<{type:string;target:string;http_plan:string;dns_policy:string}>();
  if(!m||!activationAllowed(m,env)||typeof keyword!=='string'||keyword.length>256||m.type!=='http'&&keyword!=='')return null;
+ if(m.type==='dns'&&!parseDnsPolicy(m.dns_policy))return null;
  const plan=parsePlan(m.http_plan);
  if(!plan||plan.length&&(m.type!=='http'||keyword!==''||!validPlan(plan,m.target,env,approved,p)))return null;
  const token=m.type==='heartbeat'?'skh_'+random(32):null,hash=token?await digest(token):null,now=Date.now();
- const r=await stmt(db,"UPDATE monitors SET state='unknown',next_check_at=CASE WHEN type='heartbeat' THEN ?+interval_seconds*1000+? ELSE ? END,lease_id=NULL,lease_until=NULL,heartbeat_hash=?,heartbeat_at=NULL,down_streak=0,up_streak=0,keyword=? WHERE id=? AND workspace_id=? AND project_id=? AND http_plan=? AND state IN ('draft','paused') AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",now,GRACE_MS,now,hash,keyword,id,w,p,m.http_plan,w,user).first<{id:string}>();
+ const r=await stmt(db,"UPDATE monitors SET state='unknown',next_check_at=CASE WHEN type='heartbeat' THEN ?+interval_seconds*1000+? ELSE ? END,lease_id=NULL,lease_until=NULL,heartbeat_hash=?,heartbeat_at=NULL,down_streak=0,up_streak=0,keyword=? WHERE id=? AND workspace_id=? AND project_id=? AND http_plan=? AND dns_policy=? AND state IN ('draft','paused') AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member')) RETURNING id",now,GRACE_MS,now,hash,keyword,id,w,p,m.http_plan,m.dns_policy,w,user).first<{id:string}>();
  return r?{token}:null;
 }
 export async function pause(db:Database,user:string,w:string,p:string,id:string){
@@ -105,7 +105,7 @@ export async function heartbeat(req:Request,env:Env){
 }
 export async function claim(db:Database,now:number,limit=MAX_PER_TICK){
  const lease=random();
- return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl','postgres','mysql','mcp') ORDER BY next_check_at,id LIMIT ?) RETURNING id,project_id,type,target,interval_seconds,timeout_ms,keyword,http_plan,slow_ms,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
+ return all<ScheduledMonitor>(db,"UPDATE monitors SET lease_id=?,lease_until=? WHERE id IN (SELECT id FROM monitors WHERE next_check_at<=? AND (lease_until IS NULL OR lease_until<=?) AND state IN ('unknown','up','down','degraded') AND type IN ('http','dns','heartbeat','evm','solana','domain','tcp','redis','websocket','ssl','postgres','mysql','mcp') ORDER BY next_check_at,id LIMIT ?) RETURNING id,project_id,type,target,interval_seconds,timeout_ms,keyword,http_plan,slow_ms,dns_policy,next_check_at,lease_id,heartbeat_at",lease,now+LEASE_MS,now,now,Math.max(1,Math.min(MAX_PER_TICK,limit)));
 }
 export function classifyLatency(m:ScheduledMonitor,r:CheckResult):CheckResult{
  // Successful but slow observations remain successful for availability/SLO.

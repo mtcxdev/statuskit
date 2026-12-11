@@ -72,3 +72,7 @@ GET /api/v1/audit returns up to 100 selected project-only audit events to a vali
 ### HTTP request profile aliases
 
 The existing HTTP plan endpoint accepts optional `profile` on a step. The alias selects an operator-managed `HTTP_REQUEST_PROFILES` secret entry bound to the project, exact approved URL and method. GET/HEAD without profiles remain compatible. OPTIONS/POST/PUT/PATCH/DELETE require profiles. Direct header and body fields in workflow JSON are rejected. Secret profile contents are never included in the API response. See docs/advanced.md for setup and restrictions.
+
+### DNS record policy
+
+GET `/api/v1/monitors/:id/dns` returns `{ "policy": { "type": "A", "expected": [], "match": "all", "require_ad": false } }`. POST with the same shape requires manage scope, an inactive DNS monitor and a valid policy. Nine record types, at most eight expected values, `all` or `any`, optional resolver AD requirement. See advanced monitoring for normalization and response semantics.

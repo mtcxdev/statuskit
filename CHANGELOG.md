@@ -50,3 +50,5 @@
 - Feature-parity 10A: optional HTTP slow-response threshold, degraded health, performance incident transitions and REST configuration.
 
 - Feature-parity 10B: operator-scoped HTTP request profiles with fixed methods, headers, authentication and bodies; conditional guided setup and secret placeholders.
+
+- Feature-parity 10C-1: nine DNS record types, scoped answer checks, expected value assertions and optional authenticated-data policy.

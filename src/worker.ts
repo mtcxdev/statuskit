@@ -1,3 +1,4 @@
+import {saveDns} from './dns.ts';
 import {githubConfig,githubLink,startGithub,githubCallback,readyGithub,finishGithub,unlinkGithub,oauthCookie} from './github-oauth.ts';
 import {githubPage} from './ui.ts';
 import {factorConfigured,factorEnrollmentEnabled,factorOf,startFactor,enableFactor,disableFactor} from './totp.ts';
@@ -80,7 +81,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(!configured(env)||!env.DB)return json({ok:false},503);
   try{
    // Check binding and expected schema columns without reading or exposing tenant records.
-   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan,slow_ms FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT github_id FROM github_links LIMIT 1)) AS ready").first();
+   await stmt(env.DB,"SELECT (SELECT COUNT(*) FROM (SELECT slo_alerts,http_plan,slow_ms,dns_policy FROM monitors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT session_hash FROM push_devices LIMIT 1))+(SELECT COUNT(*) FROM (SELECT user_id FROM verified_emails LIMIT 1))+(SELECT COUNT(*) FROM (SELECT generation FROM account_factors LIMIT 1))+(SELECT COUNT(*) FROM (SELECT github_id FROM github_links LIMIT 1)) AS ready").first();
    return json({ok:true});
   }catch{return json({ok:false},503)}
  }
@@ -285,10 +286,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     if(!idValid(b.id)||!await setSloAlerts(env.DB,user.id,w,p,b.id,b.enabled))return error('Invalid objective alert configuration',409);
     return redirect(pathFor('checks',w,p)+'&id='+b.id);
    }
-   if(path==='/monitors/http-plan'||path==='/monitors/slo'||path==='/monitors/slow'){
+   if(path==='/monitors/http-plan'||path==='/monitors/slo'||path==='/monitors/slow'||path==='/monitors/dns'){
     if(!canEdit(project.role))return error('Forbidden',403);
     if(!idValid(b.id))return error('Monitor not found',404);
-    const ok=path==='/monitors/http-plan'?await savePlan(env.DB,env,user.id,w,p,b.id,b.plan,approved):path==='/monitors/slow'?await saveSlow(env.DB,user.id,w,p,b.id,b.slow_ms):await saveSlo(env.DB,user.id,w,p,b.id,b.target_bps);
+    const ok=path==='/monitors/http-plan'?await savePlan(env.DB,env,user.id,w,p,b.id,b.plan,approved):path==='/monitors/dns'?await saveDns(env.DB,user.id,w,p,b.id,b.policy):path==='/monitors/slow'?await saveSlow(env.DB,user.id,w,p,b.id,b.slow_ms):await saveSlo(env.DB,user.id,w,p,b.id,b.target_bps);
     return ok?redirect(pathFor('checks',w,p)+'&id='+b.id):error('Invalid configuration or monitor state',409);
    }
    if(path==='/monitors/edit'){

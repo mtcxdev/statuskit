@@ -8,7 +8,7 @@ import {addChannel,destination,destinations,claimAlerts,deliver,finalizeAlert,al
 const now=Date.now(),id=n=>String(n).padStart(32,'0');
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql','0020_recurring_maintenance.sql','0021_escalation_tiers.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql','0020_recurring_maintenance.sql','0021_escalation_tiers.sql','0022_dependency_chains.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const u=id(1),w=id(2),p=id(3),m=id(4),parent=id(5),other=id(6);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(u,'a@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'W',u,now);
@@ -26,7 +26,7 @@ test('consecutive failure/recovery with one open incident',()=>{const f=fixture(
 test('unknown resets both streaks',()=>{const f=fixture();for(const s of ['down','unknown','down'])f.observe(s);assert.equal(f.list().length,0);f.observe('down');for(const s of ['up','unknown','up'])f.observe(s);assert.equal(f.list()[0].resolved_at,null);f.observe('up');assert.ok(f.list()[0].resolved_at)});
 test('duplicate check is not processed twice',()=>{const f=fixture();f.observe('down');f.db.prepare("INSERT INTO check_results (monitor_id,slot,checked_at,status,code) VALUES (?,?,?,'down','duplicate') ON CONFLICT DO NOTHING").run(f.m,1,now);assert.equal(f.list().length,0);f.observe('down');assert.equal(f.list().length,1)});
 test('policy thresholds and scope',async()=>{const f=fixture();assert.equal(await policy(f.DB,'outsider',f.w,f.p,f.m,{failure:1,recovery:1}),false);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:0,recovery:1}),false);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1}),true);f.observe('down');assert.equal(f.list().length,1);f.observe('up');assert.ok(f.list()[0].resolved_at)});
-test('single-level dependency prevents cycles and suppresses only incidents',async()=>{const f=fixture();assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1,parent:f.parent}),true);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:1,recovery:1,parent:f.m}),false);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.other,{failure:1,recovery:1,parent:f.m}),false);f.observe('down',f.parent);f.observe('down');assert.equal(f.list().length,0);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM check_results').get().n,2);f.observe('up',f.parent);f.observe('down');assert.equal(f.list().length,1)});
+test('multi-level dependency prevents cycles and suppresses only incidents',async()=>{const f=fixture();assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1,parent:f.parent}),true);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:1,recovery:1,parent:f.m}),false);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.other,{failure:1,recovery:1,parent:f.m}),true);assert.equal(await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:1,recovery:1,parent:f.other}),false);f.observe('down',f.parent);f.observe('down');assert.equal(f.list().length,0);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM check_results').get().n,2);f.observe('up',f.parent);f.observe('down');assert.equal(f.list().length,1)});
 test('maintenance suppresses failures and does not backfill',async()=>{const f=fixture();assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:now,ends_at:now+5000,reason:'upgrade'},now),true);f.observe('down',f.m,now+1);f.observe('down',f.m,now+2);assert.equal(f.list().length,0);f.observe('down',f.m,now+5000);assert.equal(f.list().length,0);f.observe('down',f.m,now+5001);assert.equal(f.list().length,1)});
 test('acknowledgement, note and postmortem permissions',async()=>{const f=fixture();f.observe('down');f.observe('down');const i=f.list()[0].id;assert.equal(await incidentAction(f.DB,'other',f.w,f.p,i,'acknowledge',{}),false);assert.equal(await incidentAction(f.DB,f.u,f.w,f.p,i,'acknowledge',{}),true);assert.equal(await incidentAction(f.DB,f.u,f.w,f.p,i,'acknowledge',{}),false);assert.equal(await incidentAction(f.DB,f.u,f.w,f.p,i,'postmortem',{message:'too soon'}),false);assert.equal(await incidentAction(f.DB,f.u,f.w,f.p,i,'note',{message:'investigating'}),true);f.observe('up');f.observe('up');assert.equal(await incidentAction(f.DB,f.u,f.w,f.p,i,'postmortem',{message:'fixed'}),true);assert.equal((await timeline(f.DB,f.u,f.w,f.p,i)).length,5);assert.equal((await incidents(f.DB,'other',f.w,f.p)).length,0);assert.equal((await timeline(f.DB,'other',f.w,f.p,i)).length,0)});
 test('destination project scoping and HTTPS restrictions',()=>{const f=fixture();assert.ok(destination(f.env,'ops',f.p));assert.equal(destination(f.env,'ops','other'),null);assert.deepEqual(destinations(f.env,'other'),[]);assert.equal(destination({...f.env,ALERT_DESTINATIONS:JSON.stringify({bad:{kind:'slack',url:'https://example.com/services/x',project_id:f.p}})},'bad',f.p),null)});
@@ -180,4 +180,73 @@ test('explicit tiers respect maintenance and resume one tier at a time',async()=
  await automate(f.DB,end+day);await automate(f.DB,end+day);
  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM incident_events WHERE escalation_stage>0').get().n,1);
  await automate(f.DB,end+day+300000);assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM incident_events WHERE escalation_stage>0').get().n,2);
+});
+
+test('grandparent failure suppresses a downstream monitor even when immediate parent is up',async()=>{
+ const f=fixture(),{policies}=await import('../src/incidents.ts');
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:2,recovery:1,parent:f.parent}),true);
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:2,recovery:1,parent:f.other}),true);
+ f.observe('down',f.other);f.observe('down',f.m);f.observe('down',f.m);
+ assert.equal(f.list().length,0);assert.equal(f.db.prepare('SELECT state FROM monitors WHERE id=?').get(f.parent).state,'up');
+ assert.equal((await policies(f.DB,f.u,f.w,f.p)).find(x=>x.id===f.m).dependency_blocked,1);
+ assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM check_results').get().n,3);
+ f.observe('up',f.other);
+ assert.equal((await policies(f.DB,f.u,f.w,f.p)).find(x=>x.id===f.m).dependency_blocked,0);
+ f.observe('down',f.m);assert.equal(f.list().length,0);
+ f.observe('down',f.m);assert.equal(f.list().length,1);
+});
+test('non-up ancestors suppress new incidents and do not close existing incidents',async()=>{
+ const f=fixture();
+ await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1,parent:f.parent});
+ await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:1,recovery:1,parent:f.other});
+ for(const state of ['unknown','paused','draft','degraded']){
+  f.db.prepare('UPDATE monitors SET state=? WHERE id=?').run(state,f.other);
+  f.observe('down',f.m);assert.equal(f.list().length,0);
+ }
+ f.observe('up',f.other);f.observe('down',f.m);assert.equal(f.list().length,1);
+ f.db.prepare("UPDATE monitors SET state='unknown' WHERE id=?").run(f.other);
+ f.observe('down',f.m);assert.equal(f.list()[0].resolved_at,null);
+ f.observe('up',f.m);assert.ok(f.list()[0].resolved_at);
+});
+test('dependency chains enforce tenant scope and reject cycles even in direct SQL writes',async()=>{
+ const f=fixture(),foreign=id(90),foreignMonitor=id(91);
+ f.db.prepare('INSERT INTO projects VALUES (?,?,?,?)').run(foreign,f.w,'Foreign',now);
+ f.db.prepare('INSERT INTO monitors(id,workspace_id,project_id,name,type,target,interval_seconds,timeout_ms,state,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)').run(foreignMonitor,f.w,foreign,'Other','http','https://example.com/',60,1000,'up',now);
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1,parent:foreignMonitor}),false);
+ assert.equal(await policy(f.DB,'outsider',f.w,f.p,f.m,{failure:1,recovery:1,parent:f.parent}),false);
+ const set=f.db.prepare('UPDATE monitors SET depends_on=? WHERE id=?');
+ set.run(f.parent,f.m);set.run(f.other,f.parent);
+ for(const [parent,child] of [[f.m,f.other],[f.other,f.other],[foreignMonitor,f.m]])assert.throws(()=>set.run(parent,child),/invalid_dependency/);
+ assert.throws(()=>f.db.prepare('UPDATE monitors SET project_id=? WHERE id=?').run(foreign,f.other),/invalid_dependency/);
+ assert.throws(()=>f.db.prepare('INSERT INTO monitors(id,workspace_id,project_id,name,type,target,interval_seconds,timeout_ms,state,created_at,depends_on) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(id(92),f.w,f.p,'Invalid','http','https://example.com/',60,1000,'up',now,foreignMonitor),/invalid_dependency/);
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:1,recovery:1,parent:''}),true);
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.other,{failure:1,recovery:1,parent:f.m}),true);
+});
+test('legacy and multi-tier automation both respect transitive dependencies',async()=>{
+ for(const tiers of [false,true]){
+  const f=fixture(),{escalationPlan}=await import('../src/routing.ts');
+  await addChannel(f.env,f.u,f.w,f.p,{name:'Ops',destination:'ops'});
+  const c=f.db.prepare('SELECT id FROM alert_channels').get().id;
+  await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1,parent:f.parent});
+  await policy(f.DB,f.u,f.w,f.p,f.parent,{failure:1,recovery:1,parent:f.other});
+  await route(f.DB,f.u,f.w,f.p,f.m,{mode:'all',reminder:5,escalation:5});
+  if(tiers)await escalationPlan(f.DB,f.u,f.w,f.p,f.m,{delay_1:5,channel_1:c});
+  f.observe('down',f.m);
+  f.db.prepare("UPDATE monitors SET state='down' WHERE id=?").run(f.other);
+  const t=now+301000;assert.equal(await automate(f.DB,t),0);
+  f.observe('up',f.other);assert.equal(await automate(f.DB,t),1);
+  assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM incident_events WHERE event_category='escalation'").get().n,1);
+  assert.equal(f.list()[0].reminder_count,1);
+ }
+});
+test('maximum project-sized dependency chain is traversable and cycle-safe',async()=>{
+ const f=fixture();let previous=f.other;
+ const insert=f.db.prepare('INSERT INTO monitors(id,workspace_id,project_id,name,type,target,interval_seconds,timeout_ms,state,created_at,depends_on) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+ for(let k=10;k<107;k++){const current=id(k);insert.run(current,f.w,f.p,'Chain','http','https://example.com/',60,1000,'up',now,previous);previous=current}
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.m,{failure:1,recovery:1,parent:previous}),true);
+ assert.equal(await policy(f.DB,f.u,f.w,f.p,f.other,{failure:1,recovery:1,parent:f.m}),false);
+ f.db.prepare("UPDATE monitors SET state='down' WHERE id=?").run(f.other);
+ f.observe('down',f.m);assert.equal(f.list().length,0);
+ f.db.prepare("UPDATE monitors SET state='up' WHERE id=?").run(f.other);
+ f.observe('down',f.m);assert.equal(f.list().length,1);
 });

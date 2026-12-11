@@ -2,6 +2,7 @@ import {all,stmt,batch,run,type Database} from './db.ts';
 import {random} from './auth.ts';
 import {idValid} from './workspaces.ts';
 import {activeMaintenance} from './maintenance.ts';
+import {blockedByAncestor} from './dependencies.ts';
 import {integer} from './incidents.ts';
 const admin="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin'))";
 const edit="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member'))";
@@ -71,7 +72,7 @@ export function quietUntil(start:number|null,end:number|null,now:number){
 export async function automate(db:Database,now=Date.now()){
  // Atomic INSERTs use incident counters as a durable fence. An acknowledged or
  // resolved incident stops future automation. Bounded batch prevents catch-up storms.
- const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state IN ('down','degraded') AND n.routing_mode<>'none' AND NOT "+activeMaintenance("n.id","?")+" AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
+ const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state IN ('down','degraded') AND n.routing_mode<>'none' AND NOT "+activeMaintenance("n.id","?")+" AND NOT "+blockedByAncestor("n");
  // Stage delays are relative to the last recorded stage, not delivery success.
  const stage="COALESCE((SELECT MAX(e.escalation_stage) FROM incident_events e WHERE e.incident_id=i.id AND e.escalation_stage>0),0)";
  const tier="json_extract(n.escalation_plan,'$['||"+stage+"||'].delay')";

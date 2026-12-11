@@ -1,6 +1,7 @@
 import {all,stmt,batch,run,type Database} from './db.ts';
 import {random} from './auth.ts';
 import {DAY,occurrences} from './maintenance.ts';
+import {blockedByAncestor,parentWouldCycle} from './dependencies.ts';
 import {idValid} from './workspaces.ts';
 const edit="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member'))";
 export function integer(v:unknown,min:number,max:number){const n=typeof v==='string'&&/^\d+$/.test(v)?Number(v):v;return typeof n==='number'&&Number.isSafeInteger(n)&&n>=min&&n<=max?n:null}
@@ -8,9 +9,9 @@ export function message(v:unknown,max=2000){return typeof v==='string'&&v.trim()
 export async function policy(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>){
  const failure=integer(b.failure,1,10),recovery=integer(b.recovery,1,10),parent=b.parent??'';
  if(failure===null||recovery===null||typeof parent!=='string'||parent===id||parent&&!idValid(parent))return false;
- // Single-level dependency graph: a parent cannot itself depend on another monitor.
- // The atomic UPDATE also prevents adding a parent to a monitor that already has children.
- const row=await stmt(db,"UPDATE monitors SET failure_threshold=?,recovery_threshold=?,depends_on=?,down_streak=0,up_streak=0 WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (?='' OR (EXISTS(SELECT 1 FROM monitors q WHERE q.id=? AND q.workspace_id=? AND q.project_id=? AND q.depends_on IS NULL) AND NOT EXISTS(SELECT 1 FROM monitors q WHERE q.depends_on=monitors.id))) RETURNING id",failure,recovery,parent||null,id,w,p,w,u,parent,parent,w,p).first();
+ // Check ancestry in the same atomic UPDATE; the database trigger also
+ // protects other writers. Detaching a parent is always allowed.
+ const row=await stmt(db,"UPDATE monitors SET failure_threshold=?,recovery_threshold=?,depends_on=?,down_streak=0,up_streak=0 WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (?='' OR (EXISTS(SELECT 1 FROM monitors q WHERE q.id=? AND q.workspace_id=? AND q.project_id=?) AND NOT "+parentWouldCycle+")) RETURNING id",failure,recovery,parent||null,id,w,p,w,u,parent,parent,w,p,parent).first();
  return !!row;
 }
 export function utcInput(value:unknown){
@@ -50,7 +51,7 @@ export async function incidentAction(db:Database,u:string,w:string,p:string,id:s
  return false;
 }
 export function timeline(db:Database,u:string,w:string,p:string,id:string){return all(db,"SELECT CASE WHEN e.event_category='' THEN e.kind ELSE e.event_category END AS kind,e.created_at,e.message FROM incident_events e JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND i.id=? ORDER BY e.created_at,e.id LIMIT 200",w,p,u,id)}
-export function policies(db:Database,u:string,w:string,p:string){return all(db,"SELECT n.id,n.name,n.failure_threshold,n.recovery_threshold,n.depends_on FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u)}
+export function policies(db:Database,u:string,w:string,p:string){return all(db,"SELECT n.id,n.name,n.failure_threshold,n.recovery_threshold,n.depends_on,"+blockedByAncestor("n")+" AS dependency_blocked FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u)}
 export async function windows(db:Database,u:string,w:string,p:string,now=Date.now()){
  const rows=await all<import('./maintenance.ts').WindowSeries & {id:string;monitor_id:string;reason:string;monitor_name:string}>(db,"SELECT a.id,a.monitor_id,a.starts_at,a.ends_at,a.repeat_days,a.repeat_until,a.reason,n.name AS monitor_name FROM maintenance_windows a JOIN monitors n ON n.id=a.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND COALESCE(a.repeat_until,a.ends_at)>? ORDER BY a.starts_at LIMIT 2000",w,p,u,now);
  return rows.map(r=>({...r,...occurrences(r,now,now+365*DAY)[0]})).sort((a,b)=>a.starts_at-b.starts_at).slice(0,100);

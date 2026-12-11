@@ -1,5 +1,6 @@
 import {all,stmt,batch,run,type Database} from './db.ts';
 import {random} from './auth.ts';
+import {DAY,occurrences} from './maintenance.ts';
 import {idValid} from './workspaces.ts';
 const edit="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member'))";
 export function integer(v:unknown,min:number,max:number){const n=typeof v==='string'&&/^\d+$/.test(v)?Number(v):v;return typeof n==='number'&&Number.isSafeInteger(n)&&n>=min&&n<=max?n:null}
@@ -21,7 +22,16 @@ export function utcInput(value:unknown){
 export async function maintenance(db:Database,u:string,w:string,p:string,id:string,b:Record<string,unknown>,now=Date.now()){
  const start=integer(utcInput(b.starts_at),now-60000,now+365*86400000),end=integer(utcInput(b.ends_at),now+1,now+365*86400000),reason=message(b.reason,240);
  if(start===null||end===null||end<=start||end-start>30*86400000||!reason)return false;
- const r=await stmt(db,"INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at) SELECT ?,id,?,?,?,? FROM monitors WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (SELECT COUNT(*) FROM maintenance_windows WHERE monitor_id=? AND ends_at>?)<20 RETURNING id",random(),start,end,reason,now,id,w,p,w,u,id,now).first();
+ const repeat=integer(b.repeat_days??0,0,7);
+ if(repeat===null||![0,1,7].includes(repeat))return false;
+ let until:number|null=null;
+ if(repeat){
+  const requested=integer(utcInput(b.repeat_until),end,Math.min(now+365*DAY,start+365*DAY));
+  const period=repeat*DAY;
+  if(requested===null||end-start>period||requested<end+period)return false;
+  until=end+Math.floor((requested-end)/period)*period;
+ }else if(b.repeat_until!==undefined&&b.repeat_until!==null&&b.repeat_until!=='')return false;
+ const r=await stmt(db,"INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at,repeat_days,repeat_until) SELECT ?,id,?,?,?,?,?,? FROM monitors WHERE id=? AND workspace_id=? AND project_id=? AND "+edit+" AND (SELECT COUNT(*) FROM maintenance_windows WHERE monitor_id=? AND COALESCE(repeat_until,ends_at)>?)<20 RETURNING id",random(),start,end,reason,now,repeat,until,id,w,p,w,u,id,now).first();
  return !!r;
 }
 export interface Incident {id:string;monitor_id:string;monitor_name:string;opened_at:number;resolved_at:number|null;acknowledged_at:number|null;reason:string;postmortem:string;assigned_to:string|null}
@@ -41,7 +51,10 @@ export async function incidentAction(db:Database,u:string,w:string,p:string,id:s
 }
 export function timeline(db:Database,u:string,w:string,p:string,id:string){return all(db,"SELECT CASE WHEN e.event_category='' THEN e.kind ELSE e.event_category END AS kind,e.created_at,e.message FROM incident_events e JOIN incidents i ON i.id=e.incident_id JOIN monitors n ON n.id=i.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND i.id=? ORDER BY e.created_at,e.id LIMIT 200",w,p,u,id)}
 export function policies(db:Database,u:string,w:string,p:string){return all(db,"SELECT n.id,n.name,n.failure_threshold,n.recovery_threshold,n.depends_on FROM monitors n JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? ORDER BY n.name LIMIT 100",w,p,u)}
-export function windows(db:Database,u:string,w:string,p:string){return all(db,"SELECT a.id,a.monitor_id,a.starts_at,a.ends_at,a.reason,n.name AS monitor_name FROM maintenance_windows a JOIN monitors n ON n.id=a.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND a.ends_at>? ORDER BY a.starts_at LIMIT 100",w,p,u,Date.now())}
+export async function windows(db:Database,u:string,w:string,p:string,now=Date.now()){
+ const rows=await all<import('./maintenance.ts').WindowSeries & {id:string;monitor_id:string;reason:string;monitor_name:string}>(db,"SELECT a.id,a.monitor_id,a.starts_at,a.ends_at,a.repeat_days,a.repeat_until,a.reason,n.name AS monitor_name FROM maintenance_windows a JOIN monitors n ON n.id=a.monitor_id JOIN memberships m ON m.workspace_id=n.workspace_id WHERE n.workspace_id=? AND n.project_id=? AND m.user_id=? AND COALESCE(a.repeat_until,a.ends_at)>? ORDER BY a.starts_at LIMIT 2000",w,p,u,now);
+ return rows.map(r=>({...r,...occurrences(r,now,now+365*DAY)[0]})).sort((a,b)=>a.starts_at-b.starts_at).slice(0,100);
+}
 export async function cancelMaintenance(db:Database,u:string,w:string,p:string,id:string){
  return !!(await run(db,"DELETE FROM maintenance_windows WHERE id=? AND monitor_id IN (SELECT id FROM monitors WHERE workspace_id=? AND project_id=?) AND "+edit,id,w,p,w,u)).meta?.changes;
 }

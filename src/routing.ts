@@ -1,6 +1,7 @@
 import {all,stmt,batch,run,type Database} from './db.ts';
 import {random} from './auth.ts';
 import {idValid} from './workspaces.ts';
+import {activeMaintenance} from './maintenance.ts';
 import {integer} from './incidents.ts';
 const admin="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin'))";
 const edit="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND role IN ('owner','admin','member'))";
@@ -54,13 +55,13 @@ export function quietUntil(start:number|null,end:number|null,now:number){
 export async function automate(db:Database,now=Date.now()){
  // Atomic INSERTs use incident counters as a durable fence. An acknowledged or
  // resolved incident stops future automation. Bounded batch prevents catch-up storms.
- const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state IN ('down','degraded') AND n.routing_mode<>'none' AND NOT EXISTS(SELECT 1 FROM maintenance_windows mw WHERE mw.monitor_id=n.id AND mw.starts_at<=? AND mw.ends_at>?) AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
- const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at,i.id LIMIT 6",now,now,now,now);
+ const guard="i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND n.state IN ('down','degraded') AND n.routing_mode<>'none' AND NOT "+activeMaintenance("n.id","?")+" AND NOT EXISTS(SELECT 1 FROM monitors parent WHERE parent.id=n.depends_on AND parent.state<>'up')";
+ const candidates=await all<{id:string}>(db,"SELECT i.id FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE "+guard+" AND ((n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?) OR (n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?)) ORDER BY i.opened_at,i.id LIMIT 6",now,now,now);
  for(const {id} of candidates){
   await batch(db,[
-   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Escalation threshold reached','escalation' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?",random(),now,id,now,now,now),
+   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Escalation threshold reached','escalation' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.escalation_minutes>0 AND i.escalation_sent=0 AND i.opened_at+n.escalation_minutes*60000<=?",random(),now,id,now,now),
    stmt(db,"UPDATE incidents SET escalation_sent=1 WHERE id=? AND EXISTS(SELECT 1 FROM incident_events WHERE incident_id=? AND event_category='escalation')",id,id),
-   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Unacknowledged incident reminder','reminder' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?",random(),now,id,now,now,now),
+   stmt(db,"INSERT INTO incident_events(id,incident_id,kind,created_at,message,event_category) SELECT ?,i.id,'note',?,'Unacknowledged incident reminder','reminder' FROM incidents i JOIN monitors n ON n.id=i.monitor_id WHERE i.id=? AND "+guard+" AND n.reminder_minutes>0 AND i.reminder_count<10 AND MAX(i.opened_at,COALESCE((SELECT MAX(created_at) FROM incident_events WHERE incident_id=i.id AND event_category='reminder'),0))+n.reminder_minutes*60000<=?",random(),now,id,now,now),
    stmt(db,"UPDATE incidents SET reminder_count=(SELECT COUNT(*) FROM incident_events WHERE incident_id=? AND event_category='reminder') WHERE id=?",id,id)
   ]);
  }

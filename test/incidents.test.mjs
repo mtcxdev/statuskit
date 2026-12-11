@@ -8,7 +8,7 @@ import {addChannel,destination,destinations,claimAlerts,deliver,finalizeAlert,al
 const now=Date.now(),id=n=>String(n).padStart(32,'0');
 function fixture(){
  const db=new DatabaseSync(':memory:');
- for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
+ for(const f of ['0001_foundation.sql','0002_monitoring.sql','0003_rollups_regions.sql','0004_incidents.sql','0005_alert_policies.sql','0006_team.sql','0017_slow_response.sql','0018_dns_policy.sql','0019_mcp_policy.sql','0020_recurring_maintenance.sql'])db.exec(readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'));
  const u=id(1),w=id(2),p=id(3),m=id(4),parent=id(5),other=id(6);
  db.prepare('INSERT INTO users VALUES (?,?,?,?,?,?)').run(u,'a@example.com','salt','hash',100000,now);
  db.prepare('INSERT INTO workspaces VALUES (?,?,?,?)').run(w,'W',u,now);
@@ -80,4 +80,41 @@ test('channel mutators reject mismatched workspace/project pair even without rou
  const {enableChannel}=await import('../src/alerts.ts');assert.equal(await enableChannel(f.DB,f.u,foreign,f.p,c),false);
  assert.equal(await channelPolicy(f.DB,f.u,foreign,f.p,c,{quiet_start:'',quiet_end:'',escalation_only:1}),false);
  assert.equal(f.db.prepare('SELECT escalation_only FROM alert_channels').get().escalation_only,0);
+});
+
+test('daily recurring maintenance suppresses incidents only in half-open occurrences',async()=>{
+ const f=fixture(),day=86400000,duration=60000;
+ assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:now,ends_at:now+duration,repeat_days:1,repeat_until:now+3*day+duration,reason:'daily'},now),true);
+ f.observe('down',f.m,now+day);f.observe('down',f.m,now+day+1);assert.equal(f.list().length,0);
+ f.observe('down',f.m,now+day+duration);f.observe('down',f.m,now+day+duration+1);assert.equal(f.list().length,1);
+ f.observe('up',f.m,now+day+duration+2);f.observe('up',f.m,now+day+duration+3);
+ f.observe('down',f.m,now+2*day);f.observe('down',f.m,now+2*day+1);assert.equal(f.list().length,1);
+ f.observe('down',f.m,now+4*day);f.observe('down',f.m,now+4*day+1);assert.equal(f.list().length,2);
+});
+test('weekly recurrence validation, next occurrence, scope and cancellation',async()=>{
+ const f=fixture(),day=86400000,form={starts_at:now,ends_at:now+60000,repeat_days:7,repeat_until:now+15*day,reason:'weekly'};
+ const {windows,cancelMaintenance}=await import('../src/incidents.ts');
+ for(const patch of [{repeat_days:2},{repeat_until:null},{repeat_until:now+day},{ends_at:now+8*day},{repeat_until:now+366*day},{repeat_days:0}])assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{...form,...patch},now),false);
+ assert.equal(await maintenance(f.DB,'outsider',f.w,f.p,f.m,form,now),false);
+ assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,form,now),true);
+ const [next]=await windows(f.DB,f.u,f.w,f.p,now+day);assert.equal(next.starts_at,now+7*day);assert.equal(next.repeat_until,now+14*day+60000);
+ assert.deepEqual(await windows(f.DB,'outsider',f.w,f.p,now+day),[]);
+ assert.equal(await cancelMaintenance(f.DB,'outsider',f.w,f.p,next.id),false);
+ assert.equal(await cancelMaintenance(f.DB,f.u,f.w,f.p,next.id),true);
+ assert.deepEqual(await windows(f.DB,f.u,f.w,f.p,now+day),[]);
+});
+test('recurring maintenance defers incident automation without consuming escalation',async()=>{
+ const f=fixture(),day=86400000;
+ await addChannel(f.env,f.u,f.w,f.p,{name:'Ops',destination:'ops'});
+ await route(f.DB,f.u,f.w,f.p,f.m,{mode:'all',reminder:5,escalation:5});
+ f.observe('down');f.observe('down');
+ const start=now+60000,end=now+120000;
+ assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:start,ends_at:end,repeat_days:1,repeat_until:end+2*day,reason:'daily'},now),true);
+ assert.equal(await automate(f.DB,start+day),0);assert.equal(f.list()[0].escalation_sent,0);
+ assert.equal(await automate(f.DB,end+day),1);assert.equal(f.list()[0].escalation_sent,1);
+});
+test('series cap counts future repeats after initial occurrence expires',async()=>{
+ const f=fixture(),day=86400000;
+ for(let n=0;n<20;n++)assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:now,ends_at:now+1000,repeat_days:1,repeat_until:now+3*day+1000,reason:'daily'},now),true);
+ assert.equal(await maintenance(f.DB,f.u,f.w,f.p,f.m,{starts_at:now+day,ends_at:now+day+1000,reason:'one-off'},now+day),false);
 });

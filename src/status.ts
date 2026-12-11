@@ -1,6 +1,7 @@
 import {all,stmt,run,type Database,type Env} from './db.ts';
 import {random} from './auth.ts';
 import {nameOf,idValid} from './workspaces.ts';
+import {activeMaintenance,occurrences,type WindowSeries} from './maintenance.ts';
 import {integer,message} from './incidents.ts';
 export interface StatusPage {id:string;slug:string;title:string;description:string;theme:string;layout:string;accent:string;published_at:number|null;auto_incidents:number;subscriptions:number}
 export interface Component {id:string;page_id:string;monitor_id:string;name:string;group_name:string;position:number}
@@ -68,10 +69,11 @@ export async function publicPage(env:Env,slug:string,now=Date.now()):Promise<Pub
  const base=" FROM status_components c JOIN status_pages s ON s.id=c.page_id JOIN monitors n ON n.id=c.monitor_id AND n.project_id=s.project_id ";
  const guard=" s.id=? AND s.published_at IS NOT NULL ";
  const start=Math.floor(now/86400000)*86400000-89*86400000;
- const rows=await all<StateRow>(env.DB,"SELECT c.id,c.name,c.group_name,n.state,n.interval_seconds,(SELECT MAX(checked_at) FROM check_results WHERE monitor_id=n.id) AS last,EXISTS(SELECT 1 FROM maintenance_windows mw WHERE mw.monitor_id=n.id AND mw.starts_at<=? AND mw.ends_at>?) AS maintenance"+base+"WHERE"+guard+"ORDER BY c.position,c.id LIMIT 50",now,now,page.id);
+ const rows=await all<StateRow>(env.DB,"SELECT c.id,c.name,c.group_name,n.state,n.interval_seconds,(SELECT MAX(checked_at) FROM check_results WHERE monitor_id=n.id) AS last,"+activeMaintenance("n.id","?")+" AS maintenance"+base+"WHERE"+guard+"ORDER BY c.position,c.id LIMIT 50",now,page.id);
  const days=await all<DayRow>(env.DB,"SELECT c.id,CAST(h.hour/86400000 AS INTEGER)*86400000 AS day,SUM(h.up_count) AS up,SUM(h.down_count) AS down,SUM(h.unknown_count) AS unknown"+base+"JOIN check_hourly h ON h.monitor_id=n.id WHERE"+guard+"AND h.hour>=? AND h.hour<=? GROUP BY c.id,day ORDER BY day",page.id,start,now);
  const incidents=page.auto_incidents?await all<PublicIncident>(env.DB,"SELECT c.name AS component,i.opened_at,i.resolved_at"+base+"JOIN incidents i ON i.monitor_id=n.id WHERE"+guard+"AND s.auto_incidents=1 AND i.opened_at>=MAX(c.added_at,s.published_at,?) ORDER BY i.opened_at DESC LIMIT 100",page.id,start):[];
- const maintenance=await all<PublicWindow>(env.DB,"SELECT c.name AS component,mw.starts_at,mw.ends_at"+base+"JOIN maintenance_windows mw ON mw.monitor_id=n.id WHERE"+guard+"AND mw.ends_at>? AND mw.starts_at<=? ORDER BY mw.starts_at LIMIT 100",page.id,now,now+30*86400000);
+ const series=await all<WindowSeries & {component:string}>(env.DB,"SELECT c.name AS component,mw.starts_at,mw.ends_at,mw.repeat_days,mw.repeat_until"+base+"JOIN maintenance_windows mw ON mw.monitor_id=n.id WHERE"+guard+"AND COALESCE(mw.repeat_until,mw.ends_at)>? AND mw.starts_at<=? ORDER BY mw.starts_at LIMIT 1000",page.id,now,now+30*86400000);
+ const maintenance=series.flatMap(w=>occurrences(w,now,now+30*86400000).map(o=>({component:w.component,...o}))).sort((a,b)=>a.starts_at-b.starts_at).slice(0,100);
  const still=await stmt(env.DB,"SELECT id FROM status_pages WHERE id=? AND published_at=?",page.id,page.published_at).first();
  if(!still)return null;
  const components=rows.map(c=>{

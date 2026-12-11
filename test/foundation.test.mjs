@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const schema=readFileSync(new URL('../migrations/0001_foundation.sql',import.meta.url),'utf8');
 const PASSWORD='test-password-12345',CODE='test-registration-code',PEPPER='test-only-pepper-not-for-production';
 function fixture(extra={}){
- const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));
+ const db=new DatabaseSync(':memory:');db.exec(schema);db.exec(readFileSync(new URL('../migrations/0002_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0003_rollups_regions.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0004_incidents.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0005_alert_policies.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0006_team.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0007_status_pages.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0008_status_communications.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0009_api_keys.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0010_config_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0011_advanced_monitoring.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0012_integrations.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0013_push.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0014_identity.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0015_totp.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0016_github_oauth.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0017_slow_response.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0018_dns_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_mcp_policy.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0020_recurring_maintenance.sql',import.meta.url),'utf8'));
  const DB={prepare(sql){const s=db.prepare(sql);let args=[];return {bind(...v){args=v;return this},async first(){return s.get(...args)??null},async all(){return {success:true,results:s.all(...args)}},async run(){const r=s.run(...args);return {success:true,results:[],meta:{changes:r.changes}}}}},async batch(statements){db.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}};
  return {db,env:{DB,AUTH_PEPPER:PEPPER,SIGNUP_CODE:CODE,...extra}};
 }
@@ -181,7 +181,7 @@ test('public incident feeds only show opted-in generic incident summaries and pu
  const now=Date.now();db.prepare("UPDATE status_components SET added_at=?").run(now-1000);db.prepare("UPDATE status_pages SET published_at=?").run(now-1000);
  db.prepare("INSERT INTO incidents(id,monitor_id,opened_at,resolved_at,reason,postmortem) VALUES (?,?,?,?,?,?)").run('old',m,now-5000,now-3000,'internal old reason','secret');
  db.prepare("INSERT INTO incidents(id,monitor_id,opened_at,resolved_at,reason,postmortem) VALUES (?,?,?,?,?,?)").run('new',m,now-500,null,'private outage cause','private postmortem');
- db.prepare("INSERT INTO maintenance_windows VALUES (?,?,?,?,?,?)").run('mw',m,now+10000,now+30000,'private maintenance reason',now);
+ db.prepare("INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at) VALUES (?,?,?,?,?,?)").run('mw',m,now+10000,now+30000,'private maintenance reason',now);
  let data=await (await get(env,'/status/incident-demo/status.json')).json();assert.equal(data.incidents.length,0);assert.equal(data.maintenance.length,1);
  assert.equal((await post(env,'/status-pages/edit',{...b,id,auto_incidents:1},c)).status,303);
  data=await (await get(env,'/status/incident-demo/status.json')).json();assert.equal(data.incidents.length,1);assert.equal(data.incidents[0].component,'Public & API');assert.ok(!JSON.stringify(data).includes('private'));
@@ -233,7 +233,7 @@ test('manual updates publish without overriding measured health, feed and calend
  const json=await (await get(env,p.path+'/status.json')).json();assert.equal(json.status,'unknown');assert.equal(json.updates.length,1);assert.equal(json.updates[0].body,b.body);
  const html=await (await get(env,p.path)).text();assert.match(html,/&lt;script&gt;public message/);assert.ok(!html.includes('<script>public message'));
  assert.match(await (await get(env,p.path+'/rss.xml')).text(),/Service &amp; update/);
- const now=Date.now();db.prepare("INSERT INTO maintenance_windows VALUES (?,?,?,?,?,?)").run('mw',p.m,now+10000,now+20000,'private cause',now);
+ const now=Date.now();db.prepare("INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at) VALUES (?,?,?,?,?,?)").run('mw',p.m,now+10000,now+20000,'private cause',now);
  const ics=await (await get(env,p.path+'/maintenance.ics')).text();assert.match(ics,/BEGIN:VCALENDAR\r\n/);assert.match(ics,/SUMMARY:Public API maintenance/);assert.ok(!ics.includes('private cause'));
 });
 test('subscription confirmation, duplicate suppression, announcement delivery and unsubscribe',async()=>{
@@ -928,4 +928,22 @@ test('MCP policy endpoint scopes baseline changes and inactive configuration',as
  const foreign=await workspace(env,c,'Foreign'),foreignKey=await apiKey(env,c,foreign);
  assert.equal((await apiRequest(env,foreignKey,path+'/mcp-policy','POST',{policy})).status,404);
  assert.equal(JSON.parse(db.prepare('SELECT mcp_policy FROM monitors WHERE id=?').get(id).mcp_policy).mode,'tools');
+});
+
+test('published page expands recurrence and exposes neither series metadata nor private reason',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true'}),c=await register(env),s=await workspace(env,c);
+ await post(env,'/monitors',draft(s),c);
+ const m=db.prepare('SELECT id FROM monitors').get().id;
+ await post(env,'/status-pages/create',{...s,slug:'recurrence-demo',title:'Service status',auto_incidents:0},c);
+ const id=db.prepare('SELECT id FROM status_pages').get().id;
+ await post(env,'/status-pages/component-add',{...s,id,monitor_id:m,name:'API'},c);
+ await post(env,'/status-pages/publish',{...s,id},c);
+ const now=Date.now(),day=86400000,start=now-day-1000,end=start+60000;
+ db.prepare('INSERT INTO maintenance_windows(id,monitor_id,starts_at,ends_at,reason,created_at,repeat_days,repeat_until) VALUES (?,?,?,?,?,?,?,?)').run('recurring',m,start,end,'private reason',start,1,end+3*day);
+ const data=await (await get(env,'/status/recurrence-demo/status.json')).json();
+ assert.equal(data.components[0].status,'maintenance');assert.equal(data.maintenance.length,3);
+ assert.deepEqual(Object.keys(data.maintenance[0]).sort(),['component','ends_at','starts_at']);
+ assert.ok(!JSON.stringify(data).includes('private reason'));
+ const ics=await (await get(env,'/status/recurrence-demo/maintenance.ics')).text();
+ assert.equal((ics.match(/BEGIN:VEVENT/g)??[]).length,3);
 });

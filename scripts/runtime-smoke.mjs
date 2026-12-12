@@ -70,7 +70,8 @@ try{
  let observed=false;
  for(let i=0;i<30;i++){const data=await expected(await api(key,'/monitors/'+id+'/checks'),200,'check history').json();if(data.items.some(x=>x.status==='up'&&x.code==='heartbeat_received')){observed=true;break}await new Promise(r=>setTimeout(r,250))}
  assert.ok(observed,'cron persisted heartbeat result in local D1');
- for(const schedule of ['*/2 * * * *','*/3 * * * *','1-59/2 * * * *','*/10 * * * *'])expected(await req('/cdn-cgi/local/scheduled?cron='+encodeURIComponent(schedule)),200,'scheduled '+schedule);
+ // Additional workload cadence and failure isolation are verified in scheduler.test.mjs.
+ // Local Wrangler invokes the consolidated cron using the current scheduled minute.
  const after=await expected(await get('/status/smoke-page/status.json'),200,'updated public status').json();assert.equal(after.status,'operational');
  // Subscriber lifecycle exercises the actual Worker/D1 without contacting any provider.
  // Create subscribers only after scheduled communications have been exercised.

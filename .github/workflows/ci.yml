@@ -1,0 +1,32 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - name: Audit locked dependencies
+        run: npm audit --audit-level=high
+      - run: npm run typecheck
+      - run: npm test
+      - name: Validate Worker bundle (no deployment)
+        run: npx --no-install wrangler deploy --dry-run --outdir "$RUNNER_TEMP/statuskit-bundle"
+      - name: Apply all migrations to disposable local D1
+        run: npx --no-install wrangler d1 migrations apply DB --local --persist-to "$RUNNER_TEMP/statuskit-d1"
+      - name: Exercise actual local Worker and cron
+        run: node scripts/runtime-smoke.mjs
+      - name: Generate environment placeholders without deploying
+        run: node scripts/setup.mjs --template

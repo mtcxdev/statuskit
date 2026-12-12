@@ -1,0 +1,22 @@
+{
+  "name": "statuskit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "node scripts/setup.mjs --deploy",
+    "test": "node --experimental-transform-types --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "setup": "node scripts/setup.mjs",
+    "preflight": "node scripts/setup.mjs --check",
+    "build": "node scripts/setup.mjs --template && tsc --noEmit && wrangler deploy --dry-run --outdir dist"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3",
+    "wrangler": "^4.0.0"
+  }
+}

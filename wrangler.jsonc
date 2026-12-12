@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "statuskit",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-02-24",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "statuskit",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+  "vars": {
+    "MONITORING_ENABLED": "false",
+    "HTTP_TARGETS": "[]",
+    "RDAP_TARGETS": "[]",
+    "PROBE_TARGETS": "[]",
+    "PROBE_URL": "",
+    "MCP_PROTOCOL": "2025-11-25",
+    "REGION_PROBES": "{}",
+    "REGION_RULES": "[]",
+    "ALERTS_ENABLED": "false",
+    "STATUS_DOMAINS": "{}",
+    "STATUS_ORIGIN": "",
+    "STATUS_MAIL_FROM": "",
+    "STATUS_RECEIPTS_ENABLED": "false",
+    "PUSH_ENABLED": "false",
+    "PUSH_SUBJECT": "",
+    "CONSOLE_ORIGIN": "",
+    "REQUIRE_VERIFIED_EMAIL": "false",
+    "AUTH_MAIL_FROM": "",
+    "REQUIRE_TOTP": "false",
+    "GITHUB_CLIENT_ID": "",
+    "SIGNUP_ENABLED": "true",
+    "SIGNUP_MODE": "",
+    "TOTP_ENROLLMENT_ENABLED": "true"
+  }
+}

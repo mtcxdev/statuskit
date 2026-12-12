@@ -1,0 +1,4 @@
+// Only application-owned SQL identifiers may be passed here. UNION makes traversal
+// finite even if a legacy database contains a corrupted cyclic relationship.
+export const blockedByAncestor=(root:'n'|'monitors')=>`EXISTS(WITH RECURSIVE ancestors(id,depends_on,state) AS (SELECT p.id,p.depends_on,p.state FROM monitors p WHERE p.id=${root}.depends_on AND p.project_id=${root}.project_id AND p.workspace_id=${root}.workspace_id UNION SELECT p.id,p.depends_on,p.state FROM monitors p JOIN ancestors a ON p.id=a.depends_on WHERE p.project_id=${root}.project_id AND p.workspace_id=${root}.workspace_id) SELECT 1 FROM ancestors WHERE state<>'up')`;
+export const parentWouldCycle="EXISTS(WITH RECURSIVE ancestors(id,depends_on) AS (SELECT p.id,p.depends_on FROM monitors p WHERE p.id=? UNION SELECT p.id,p.depends_on FROM monitors p JOIN ancestors a ON p.id=a.depends_on) SELECT 1 FROM ancestors WHERE id=monitors.id)";

@@ -65,3 +65,5 @@
 - Console icons: self-hosted Bootstrap Icons 1.13.1 SVG subset, accessible icon actions, navigation and metric icons; explicit text retained for primary and destructive confirmation actions.
 
 - Replace inline expandable console forms with compact anchored, dismissible popovers; preserve existing submission, role checks, and confirmation fields.
+
+- Monitor creation: optional bounded pre-save test, immediate atomic activation or explicit draft, and list pause/resume. Preserve operator target approval and separate diagnostic results from historical monitoring.

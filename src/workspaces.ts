@@ -35,9 +35,9 @@ export function draftOf(input:Record<string,unknown>){
  }
  return {name,type,target,interval,timeout};
 }
-export async function createDraft(db:Database,user:string,workspace:string,project:string,draft:NonNullable<ReturnType<typeof draftOf>>){
+export async function createDraft(db:Database,user:string,workspace:string,project:string,draft:NonNullable<ReturnType<typeof draftOf>>,initial?:{next:number;heartbeatHash:string|null;keyword:string}){
  const id=random();
- const row=await stmt(db,"INSERT INTO monitors (id,workspace_id,project_id,name,type,target,interval_seconds,timeout_ms,state,created_at) SELECT ?,p.workspace_id,p.id,?,?,?,?,?,'draft',? FROM projects p JOIN memberships m ON m.workspace_id=p.workspace_id WHERE p.workspace_id=? AND p.id=? AND m.user_id=? AND m.role IN ('owner','admin','member') RETURNING id",id,draft.name,draft.type,draft.target,draft.interval,draft.timeout,Date.now(),workspace,project,user).first<{id:string}>();
+ const row=await stmt(db,"INSERT INTO monitors (id,workspace_id,project_id,name,type,target,interval_seconds,timeout_ms,state,created_at,next_check_at,heartbeat_hash,keyword) SELECT ?,p.workspace_id,p.id,?,?,?,?,?,?,?,?,?,? FROM projects p JOIN memberships m ON m.workspace_id=p.workspace_id WHERE p.workspace_id=? AND p.id=? AND m.user_id=? AND m.role IN ('owner','admin','member') RETURNING id",id,draft.name,draft.type,draft.target,draft.interval,draft.timeout,initial?'unknown':'draft',Date.now(),initial?.next??null,initial?.heartbeatHash??null,initial?.keyword??'',workspace,project,user).first<{id:string}>();
  return row?.id??null;
 }
 export async function deleteDraft(db:Database,user:string,workspace:string,project:string,id:string){

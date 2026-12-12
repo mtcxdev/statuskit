@@ -1,3 +1,4 @@
+import {testMonitor,previewAllowance} from './monitor-preview.ts';
 import {statusReceipt,receiptsReady} from './status-receipts.ts';
 import {subscriberDirectory,removeSubscriber} from './subscriber-admin.ts';
 import {createManualIncident,advanceManualIncident,managedIncidents} from './manual-incidents.ts';
@@ -30,9 +31,9 @@ import {assign,members,route,routes,channelPolicy,escalationPlan} from './routin
 import {incidents,incidentAction,timeline,policy,policies,maintenance,windows,cancelMaintenance} from './incidents.ts';
 import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,destinations} from './alerts.ts';
 import {hourly} from './rollups.ts';
-import {approved,activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
+import {approved,activate,pause,heartbeat,tick,history,summary,enabled,activationAllowed,GRACE_MS} from './checks.ts';
 import {type Env,run,stmt} from './db.ts';
-import {configured,signupEnabled,signupMode,authenticate,cookie,session,sameOrigin} from './auth.ts';
+import {configured,signupEnabled,signupMode,authenticate,cookie,session,sameOrigin,random,digest} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
 import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
 const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin','x-frame-options':'DENY'};
@@ -301,16 +302,33 @@ export async function handle(req:Request,env:Env):Promise<Response>{
     const name=nameOf(b.name);if(!name)return error('Invalid project name');
     const id=await createProject(env.DB,user.id,w,name);return id?redirect(pathFor('settings',w,id)):error('Forbidden',403);
    }
+   if(path==='/monitors/test'){
+    if(!canEdit(project.role))return json({error:'Forbidden'},403);
+    const draft=draftOf(b);if(!draft)return json({error:'Invalid monitor configuration'},400);
+    if(draft.type==='heartbeat')return json({status:'unknown',code:'heartbeat_requires_activation',latency_ms:null});
+    if(!activationAllowed(draft,env))return json({error:'Monitoring disabled or target not approved by the operator'},409);
+    if(!await previewAllowance(env,user.id))return json({error:'Test limit reached. Try again in a minute.'},429);
+    return json(await testMonitor(draft,env));
+   }
    if(path==='/monitors'){
     if(!canEdit(project.role))return error('Forbidden',403);
     const draft=draftOf(b);if(!draft)return error('Invalid monitor configuration');
+    if(b.mode!==undefined&&!['draft','activate'].includes(String(b.mode)))return error('Invalid creation mode');
+    if(b.mode==='activate'){
+     if(!activationAllowed(draft,env))return error('Monitor cannot be activated. Check monitoring enablement and operator-approved target.',409);
+     const token=draft.type==='heartbeat'?'skh_'+random(32):null;
+     const id=await createDraft(env.DB,user.id,w,p,draft,{next:Date.now()+(token?draft.interval*1000+GRACE_MS:0),heartbeatHash:token?await digest(token):null,keyword:''});
+     if(!id)return error('Forbidden',403);
+     return token?respond(heartbeatPage(token,pathFor('monitors',w,p))):redirect(pathFor('monitors',w,p));
+    }
     const id=await createDraft(env.DB,user.id,w,p,draft);return id?redirect(pathFor('monitors',w,p)):error('Forbidden',403);
    }
    if(path==='/monitors/activate'||path==='/monitors/pause'){
     if(!canEdit(project.role))return error('Forbidden',403);
     if(!idValid(b.id))return error('Monitor not found',404);
     if(path==='/monitors/pause')return await pause(env.DB,user.id,w,p,b.id)?redirect(pathFor('monitors',w,p)):error('Monitor cannot be paused',409);
-    const result=await activate(env.DB,env,user.id,w,p,b.id,b.keyword??'');
+    const existing=b.keyword===undefined?await stmt(env.DB,'SELECT keyword FROM monitors WHERE id=? AND workspace_id=? AND project_id=?',b.id,w,p).first<{keyword:string}>():null;
+    const result=await activate(env.DB,env,user.id,w,p,b.id,b.keyword??existing?.keyword??'');
     if(!result)return error('Monitor cannot be activated. Check deployment enablement, supported adapter and approved target.',409);
     return result.token?respond(heartbeatPage(result.token,pathFor('monitors',w,p))):redirect(pathFor('monitors',w,p));
    }

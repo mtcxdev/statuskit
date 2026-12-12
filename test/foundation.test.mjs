@@ -1507,3 +1507,30 @@ test('restricted, closed and invalid explicit modes do not permit code bypass',a
   assert.equal((await post(env,'/auth/register',{...input,code:CODE})).status,enabled?303:400);
  }
 });
+
+test('console activate-on-create is atomic and draft mode remains optional',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true',HTTP_TARGETS:'["https://example.com/health"]'}),c=await register(env),s=await workspace(env,c);
+ assert.equal((await post(env,'/monitors',draft(s,{mode:'activate',target:'https://unapproved.example.com/'}),c)).status,409);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,0);
+ assert.equal((await post(env,'/monitors',draft(s,{mode:'activate'}),c)).status,303);
+ const m=db.prepare('SELECT * FROM monitors').get();assert.equal(m.state,'unknown');assert.ok(m.next_check_at);
+ assert.equal((await post(env,'/monitors/pause',{...s,id:m.id},c)).status,303);
+ assert.equal((await post(env,'/monitors/activate',{...s,id:m.id},c)).status,303);
+ const hb=await post(env,'/monitors',draft(s,{mode:'activate',type:'heartbeat',target:'',name:'HB'}),c);
+ assert.equal(hb.status,200);assert.match(await hb.text(),/skh_[a-f0-9]{64}/);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM check_results").get().n,0);
+});
+test('monitor preview uses exact approvals, rate limiting, CSRF and never persists checks',async()=>{
+ const {env,db}=fixture({MONITORING_ENABLED:'true',HTTP_TARGETS:'["https://example.com/health"]'}),c=await register(env),s=await workspace(env,c);
+ const original=globalThis.fetch;let calls=0;
+ globalThis.fetch=async (url,opts)=>{calls++;assert.equal(String(url),'https://example.com/health');assert.equal(opts.redirect,'manual');return new Response('x'.repeat(2048),{status:200,headers:{'content-type':'text/plain','set-cookie':'secret'}})};
+ try{
+  assert.equal((await post(env,'/monitors/test',draft(s,{target:'https://unapproved.example.com/'}),c)).status,409);
+  assert.equal((await post(env,'/monitors/test',draft(s),c,{origin:'https://other.example'})).status,403);
+  assert.equal(calls,0);
+  for(let i=0;i<6;i++){const r=await post(env,'/monitors/test',draft(s),c);assert.equal(r.status,200);const v=await r.json();assert.equal(v.http_status,200);assert.equal(v.preview.length,1024);assert.equal(v.truncated,true);assert.ok(!JSON.stringify(v).includes('secret'))}
+  assert.equal((await post(env,'/monitors/test',draft(s),c)).status,429);assert.equal(calls,6);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM check_results').get().n,0);
+ }finally{globalThis.fetch=original}
+});

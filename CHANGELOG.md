@@ -69,3 +69,5 @@
 - Monitor creation: optional bounded pre-save test, immediate atomic activation or explicit draft, and list pause/resume. Preserve operator target approval and separate diagnostic results from historical monitoring.
 
 - Public identity: original StatusKit mark across console, status pages, favicon and PWA; self-hosted Montserrat; public landing and license, privacy, terms, security and cookie information pages.
+
+- Refine console sidebar: compact context popover, grouped navigation, accent active indicator, account footer and mobile navigation.

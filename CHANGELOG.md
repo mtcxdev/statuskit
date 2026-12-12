@@ -61,3 +61,5 @@
 - Release preparation: remove temporary browser harness, add local deployment preflight, validate deployment flag values and consolidate staging/release documentation. Production staging remains a release gate.
 
 - Optional registration code: fresh guided setup defaults to open signup; explicit restricted and closed modes, with legacy policy compatibility.
+
+- Console icons: self-hosted Bootstrap Icons 1.13.1 SVG subset, accessible icon actions, navigation and metric icons; explicit text retained for primary and destructive confirmation actions.

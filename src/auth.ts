@@ -25,7 +25,16 @@ export async function hashPassword(password:string,salt:string,pepper:string,ite
  return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:unhex(salt),iterations},k,256));
 }
 export const configured=(env:Env)=>typeof env.AUTH_PEPPER==='string'&&env.AUTH_PEPPER.length>=32;
-export const signupEnabled=(env:Env)=>env.SIGNUP_ENABLED!=='false'&&typeof env.SIGNUP_CODE==='string'&&env.SIGNUP_CODE.length>=16;
+export type SignupMode='open'|'restricted'|'closed';
+export function signupMode(env:Env):SignupMode{
+ const validCode=typeof env.SIGNUP_CODE==='string'&&env.SIGNUP_CODE.length>=16;
+ if(env.SIGNUP_MODE==='open')return 'open';
+ if(env.SIGNUP_MODE==='restricted')return validCode?'restricted':'closed';
+ if(env.SIGNUP_MODE==='closed'||env.SIGNUP_MODE)return 'closed';
+ // Existing installations without an explicit mode retain their legacy policy.
+ return env.SIGNUP_ENABLED!=='false'&&validCode?'restricted':'closed';
+}
+export const signupEnabled=(env:Env)=>signupMode(env)!=='closed';
 export function cookie(token:string,age=SESSION_MS/1000){return '__Host-sk_session='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+age}
 export function readCookie(req:Request){
  const values=(req.headers.get('cookie')??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('__Host-sk_session='));
@@ -63,7 +72,8 @@ export async function authenticate(req:Request,env:Env,input:Record<string,unkno
  if(!email||typeof password!=='string'||password.length>256||enc.encode(password).length>512)return invalid;
  if(!await attempt(env,email,req))return {status:429,error:'Too many attempts. Try again later.'};
  if(signup){
-  if(!signupEnabled(env)||!passwordOf(password)||!await equal(input.code,env.SIGNUP_CODE!))return invalid;
+  const mode=signupMode(env);
+  if(mode==='closed'||!passwordOf(password)||mode==='restricted'&&!await equal(input.code,env.SIGNUP_CODE!))return invalid;
   const id=random(),salt=random(32),hash=await hashPassword(password,salt,env.AUTH_PEPPER!);
   const row=await stmt(env.DB,'INSERT INTO users VALUES (?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id',id,email,salt,hash,ITERATIONS,Date.now()).first<{id:string}>();
   const token=row?await issue(env,id,hash):null;return token?{token}:invalid;

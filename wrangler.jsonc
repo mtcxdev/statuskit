@@ -36,6 +36,7 @@
     "REQUIRE_TOTP": "false",
     "GITHUB_CLIENT_ID": "",
     "SIGNUP_ENABLED": "true",
+    "SIGNUP_MODE": "",
     "TOTP_ENROLLMENT_ENABLED": "true"
   }
 }

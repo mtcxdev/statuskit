@@ -1486,3 +1486,24 @@ test('canonical host isolation rejects overlap and incompatible status mail link
  assert.equal(mailConfig({...mailSettings,STATUS_DOMAINS:JSON.stringify({'statuskit.test':'public-page'})}),null);
  assert.ok(mailConfig({...mailSettings,CONSOLE_ORIGIN:url,STATUS_DOMAINS:JSON.stringify({'status.example.com':'public-page'})}));
 });
+
+
+test('explicit open signup omits code, accepts registration without it and retains CSRF',async()=>{
+ const {env,db}=fixture({SIGNUP_MODE:'open',SIGNUP_CODE:undefined});
+ assert.doesNotMatch(await(await get(env,'/signup')).text(),/name="code"/);
+ const input={email:'open@example.test',password:PASSWORD};
+ assert.equal((await post(env,'/auth/register',input,'',{'origin':'https://other.example'})).status,403);
+ assert.equal((await post(env,'/auth/register',input)).status,303);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get().n,1);
+ assert.equal((await post(env,'/auth/login',input)).status,303);
+});
+test('restricted, closed and invalid explicit modes do not permit code bypass',async()=>{
+ for(const [mode,code,enabled] of [['restricted',CODE,true],['restricted',undefined,false],['closed',CODE,false],['invalid',CODE,false]]){
+  const {env}=fixture({SIGNUP_MODE:mode,SIGNUP_CODE:code});
+  const html=await(await get(env,'/signup')).text();
+  assert.equal(html.includes('name="code"'),enabled);
+  const input={email:'test@example.test',password:PASSWORD};
+  assert.equal((await post(env,'/auth/register',input)).status,400);
+  assert.equal((await post(env,'/auth/register',{...input,code:CODE})).status,enabled?303:400);
+ }
+});

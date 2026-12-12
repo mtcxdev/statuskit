@@ -1,6 +1,6 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open source, MIT licensed. The current gated self-hosted preview candidate includes 13 monitoring types, incidents, notification channels, status pages and developer APIs. Monitoring and alert processing are disabled by default. Live Cloudflare staging and provider validation are still required before a production release.
+Cloudflare-first monitoring and incident communication platform. Open source, MIT licensed. The current self-hosted preview candidate includes 13 monitoring types, incidents, notification channels, status pages and developer APIs. Monitoring and alert processing are disabled by default. Live Cloudflare staging and provider validation are still required before a production release.
 
 ## Implemented
 
@@ -29,7 +29,7 @@ Generate two independent random values:
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
-Set AUTH_PEPPER (at least 32 characters) and SIGNUP_CODE (at least 16 characters) in .dev.vars. Keep the pepper backed up securely: rotating it invalidates existing password hashes. Blank example values do not enable authentication or registration.
+Set AUTH_PEPPER (at least 32 characters) and SIGNUP_MODE=open in .dev.vars for open registration. For restricted registration set SIGNUP_MODE=restricted and SIGNUP_CODE (at least 16 characters). Keep the pepper backed up securely: rotating it invalidates existing password hashes. Blank example values do not enable authentication or registration.
 
 ```sh
 npx wrangler d1 migrations apply DB --local
@@ -46,8 +46,8 @@ Open the localhost URL printed by Wrangler. Register using the code, create a wo
 2. Run `npx wrangler d1 create statuskit` and replace the zero UUID in wrangler.jsonc with your database ID.
 3. Apply migrations: `npx wrangler d1 migrations apply DB --remote`.
 4. Deploy: `npm run deploy`.
-5. Set secrets: `npx wrangler secret put AUTH_PEPPER` and `npx wrangler secret put SIGNUP_CODE`. Use independent random values; do not reuse development secrets.
-6. Visit the Workers HTTPS URL. Sign up and create a workspace. Remove SIGNUP_CODE after onboarding to disable new registrations.
+5. Set secrets: `npx wrangler secret put AUTH_PEPPER` ; use `npx wrangler secret put SIGNUP_CODE` only for restricted registration. Use independent random values; do not reuse development secrets.
+6. Visit the Workers HTTPS URL. Sign up and create a workspace. Set SIGNUP_MODE=closed after onboarding to disable new registrations.
 
 D1 is the only required persistent service for this checkpoint. Cron Triggers invoke a bounded D1-backed scheduler; Optional external probes are included; Durable Objects and optional Queues remain future scaling work. Cloudflare runtime and costs depend on usage. No external Postgres/Hyperdrive is needed here. See [D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/).
 

@@ -59,3 +59,5 @@
 - 11B–C: automatic and manual public incident communications, component preferences, subscriber administration, confirmation/recovery links, mail observability, signed receipt processing and suppression.
 - 12A–B: application hardening, host isolation and status endpoint performance, actual Worker subscriber/role smoke, populated communication upgrades and hosted Chromium layout/form/keyboard audit.
 - Release preparation: remove temporary browser harness, add local deployment preflight, validate deployment flag values and consolidate staging/release documentation. Production staging remains a release gate.
+
+- Optional registration code: fresh guided setup defaults to open signup; explicit restricted and closed modes, with legacy policy compatibility.

@@ -67,3 +67,14 @@ test('read-only deployment preflight validates booleans and exposes no secrets o
   assert.throws(()=>deploymentConfig({...values,MONITORING_ENABLED:'yes'}),/MONITORING_ENABLED must be true or false/);
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+
+test('registration mode is explicit and legacy deployment policies are preserved',()=>{
+ const v={...baseConfig.vars,WORKER_NAME:'statuskit',D1_DATABASE_NAME:'statuskit',D1_DATABASE_ID:'12345678-1234-1234-1234-123456789abc',AUTH_PEPPER:'a'.repeat(64),SIGNUP_CODE:'b'.repeat(32),CONSOLE_ORIGIN:'https://console.example.com'};
+ assert.equal(deploymentConfig(v).config.vars.SIGNUP_MODE,'restricted');
+ assert.equal(deploymentConfig({...v,SIGNUP_ENABLED:'false'}).config.vars.SIGNUP_MODE,'closed');
+ assert.equal(deploymentConfig({...v,SIGNUP_MODE:'open',SIGNUP_CODE:''}).config.vars.SIGNUP_MODE,'open');
+ assert.equal(deploymentConfig({...v,SIGNUP_MODE:'closed',SIGNUP_CODE:''}).config.vars.SIGNUP_ENABLED,'false');
+ assert.throws(()=>deploymentConfig({...v,SIGNUP_MODE:'restricted',SIGNUP_CODE:''}),/Restricted registration requires/);
+ assert.throws(()=>deploymentConfig({...v,SIGNUP_MODE:'typo'}),/Registration mode must be/);
+});

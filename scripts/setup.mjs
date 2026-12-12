@@ -44,7 +44,11 @@ export function deploymentConfig(v){
  for(const k of ['MONITORING_ENABLED','ALERTS_ENABLED','STATUS_RECEIPTS_ENABLED','PUSH_ENABLED','REQUIRE_VERIFIED_EMAIL','REQUIRE_TOTP','SIGNUP_ENABLED','TOTP_ENROLLMENT_ENABLED'])if(!['true','false'].includes(cfg.vars[k]))throw Error(k+' must be true or false.');
  const secrets=Object.fromEntries(secretNames.filter(k=>typeof v[k]==='string'&&v[k]!=='').map(k=>[k,v[k]]));
  if(!secrets.AUTH_PEPPER||secrets.AUTH_PEPPER.length<32)throw Error('AUTH_PEPPER is required (at least 32 characters).');
- if(cfg.vars.SIGNUP_ENABLED==='true'&&(!secrets.SIGNUP_CODE||secrets.SIGNUP_CODE.length<16))throw Error('Gated registration requires SIGNUP_CODE.');
+ const mode=cfg.vars.SIGNUP_MODE|| (cfg.vars.SIGNUP_ENABLED==='false'?'closed':'restricted');
+ if(!['open','restricted','closed'].includes(mode))throw Error('Registration mode must be open, restricted or closed.');
+ if(mode==='restricted'&&(!secrets.SIGNUP_CODE||secrets.SIGNUP_CODE.length<16))throw Error('Restricted registration requires SIGNUP_CODE.');
+ cfg.vars.SIGNUP_MODE=mode;
+ cfg.vars.SIGNUP_ENABLED=String(mode!=='closed');
  if(cfg.vars.REQUIRE_TOTP==='true'&&(cfg.vars.TOTP_ENROLLMENT_ENABLED==='false'||! /^[a-f0-9]{64}$/.test(secrets.TOTP_ENCRYPTION_KEY??'')))throw Error('Required TOTP needs a valid encryption key.');
  let domains;try{domains=JSON.parse(cfg.vars.STATUS_DOMAINS)}catch{throw Error('Invalid public status domain mapping.')}
  if(!domains||typeof domains!=='object'||Array.isArray(domains)||Object.keys(domains).length>100||Object.entries(domains).some(([host,slug])=>host.length>253||!host.includes('.')||!host.split('.').every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(x))||!/^[a-z]/.test(host.split('.').at(-1))||typeof slug!=='string'||!/^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/.test(slug)))throw Error('Invalid public status domain mapping.');
@@ -102,7 +106,10 @@ async function interactive(){
   const fresh=await yes('Is this a fresh installation with no existing users or credentials?',!v.AUTH_PEPPER);
   if(!fresh)console.log('Use your existing AUTH_PEPPER and encryption/token keys. Restore your prior environment file or enter the existing configuration. Wrangler will update public variables to the values reviewed here. Never generate replacements for an existing installation without a rotation plan.');
   await secret('AUTH_PEPPER','Authentication pepper (minimum 32 characters)',x=>x.length>=32,generated,fresh);
-  if(await flag('SIGNUP_ENABLED','Allow registration with a private registration code?')){
+  const previousMode=v.SIGNUP_MODE|| (fresh?'open':v.SIGNUP_ENABLED==='false'||!v.SIGNUP_CODE?'closed':'restricted');
+  v.SIGNUP_MODE=await ask('Registration mode (open, restricted, closed)',{defaultValue:previousMode,validate:x=>['open','restricted','closed'].includes(x)});
+  v.SIGNUP_ENABLED=String(v.SIGNUP_MODE!=='closed');
+  if(v.SIGNUP_MODE==='restricted'){
    await secret('SIGNUP_CODE','Private registration code (minimum 16 characters)',x=>x.length>=16,generated,fresh);
   }
   await field('CONSOLE_ORIGIN','Canonical HTTPS console origin (e.g. https://status.example.com)',validOrigin);
@@ -164,7 +171,7 @@ async function interactive(){
   }
   const {config,secrets}=deploymentConfig(v);
   console.log('\nReview (secret values hidden)\nWorker: '+config.name+'\nDatabase: '+v.D1_DATABASE_NAME+' / '+v.D1_DATABASE_ID+'\nConsole: '+v.CONSOLE_ORIGIN);
-  for(const k of ['SIGNUP_ENABLED','REQUIRE_VERIFIED_EMAIL','REQUIRE_TOTP','MONITORING_ENABLED','ALERTS_ENABLED','STATUS_RECEIPTS_ENABLED','PUSH_ENABLED'])console.log(k+': '+v[k]);
+  for(const k of ['SIGNUP_MODE','REQUIRE_VERIFIED_EMAIL','REQUIRE_TOTP','MONITORING_ENABLED','ALERTS_ENABLED','STATUS_RECEIPTS_ENABLED','PUSH_ENABLED'])console.log(k+': '+v[k]);
   console.log('GitHub: '+(v.GITHUB_CLIENT_ID?'enabled':'disabled')+'\nTOTP availability: '+(v.TOTP_ENCRYPTION_KEY?'configured':'not configured')+'\nAccount mail: '+(v.AUTH_MAIL_FROM?'configured':'disabled')+'\nSecret names to upload: '+Object.keys(secrets).join(', '));
   if(!await yes('Save this configuration?',true)){rl.close();return null}
   atomicWrite(production,'# StatusKit deployment configuration. Never commit this file.\n'+Object.entries(v).map(([k,value])=>envLine(k,value)).join('\n')+'\n');
@@ -181,7 +188,7 @@ export function preflight(file=production){
  if(!existsSync(file))throw Error('No saved deployment configuration. Run npm run setup first.');
  const {config}=deploymentConfig({...defaults,...parseEnv(readFileSync(file,'utf8'))});
  const v=config.vars;
- return {worker:config.name,database:config.d1_databases[0].database_name,databaseId:config.d1_databases[0].database_id,console:v.CONSOLE_ORIGIN,monitoring:v.MONITORING_ENABLED,alerts:v.ALERTS_ENABLED,signup:v.SIGNUP_ENABLED,statusMail:!!v.STATUS_MAIL_FROM,receipts:v.STATUS_RECEIPTS_ENABLED,push:v.PUSH_ENABLED};
+ return {worker:config.name,database:config.d1_databases[0].database_name,databaseId:config.d1_databases[0].database_id,console:v.CONSOLE_ORIGIN,monitoring:v.MONITORING_ENABLED,alerts:v.ALERTS_ENABLED,signup:v.SIGNUP_ENABLED,signupMode:v.SIGNUP_MODE,statusMail:!!v.STATUS_MAIL_FROM,receipts:v.STATUS_RECEIPTS_ENABLED,push:v.PUSH_ENABLED};
 }
 async function main(){
  if(process.argv.includes('--check')){

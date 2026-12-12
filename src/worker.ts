@@ -32,7 +32,7 @@ import {alertTick,addChannel,disableChannel,enableChannel,channels,deliveries,de
 import {hourly} from './rollups.ts';
 import {approved,activate,pause,heartbeat,tick,history,summary,enabled} from './checks.ts';
 import {type Env,run,stmt} from './db.ts';
-import {configured,signupEnabled,authenticate,cookie,session,sameOrigin} from './auth.ts';
+import {configured,signupEnabled,signupMode,authenticate,cookie,session,sameOrigin} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
 import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
 const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin','x-frame-options':'DENY'};
@@ -152,7 +152,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   if(method==='POST'&&['/auth/login','/auth/register'].includes(path)){
    const signup=path.endsWith('register'),r=await authenticate(req,env,await input(req),signup);
    if('token'in r)return redirect('/overview',{'set-cookie':cookie(r.token)});
-   return respond(authPage(signup,signupEnabled(env),r.error,!!identityConfig(env),!!githubConfig(env)),r.status);
+   return respond(authPage(signup,signupEnabled(env),r.error,!!identityConfig(env),!!githubConfig(env),signupMode(env)==='restricted'),r.status);
   }
   if(path==='/forgot'||path==='/reset'){
    if(!identityConfig(env))return error('Account email service is unavailable',503);
@@ -185,7 +185,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    r.headers.append('set-cookie',oauthCookie('',0));return r;
   }
   const user=await session(req,env);
-  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env),'',!!identityConfig(env),!!githubConfig(env)));
+  if(method==='GET'&&['/','/login','/signup'].includes(path))return user?redirect('/overview'):respond(authPage(path==='/signup',signupEnabled(env),'',!!identityConfig(env),!!githubConfig(env),signupMode(env)==='restricted'));
   if(!user)return path.startsWith('/api/')?json({error:'Unauthorized'},401):redirect('/login');
   if(method==='POST'&&path==='/auth/logout'){
    await run(env.DB,'DELETE FROM sessions WHERE hash=?',user.hash);return redirect('/login',{'set-cookie':cookie('',0)});

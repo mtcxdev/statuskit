@@ -20,6 +20,7 @@ AUTH_MAIL_FROM=''
 REQUIRE_TOTP='false'
 GITHUB_CLIENT_ID=''
 SIGNUP_ENABLED='true'
+SIGNUP_MODE='' # Set open, restricted or closed; blank preserves legacy behavior.
 AUTH_PEPPER=''
 SIGNUP_CODE=''
 TOTP_ENCRYPTION_KEY=''

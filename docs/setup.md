@@ -24,7 +24,7 @@ The generated `.env.statuskit` holds deployment settings and secrets. `.dev.vars
 
 ## Optional policies
 
-- Gated registration: on by default, registration code required. Disable after creating needed accounts if desired.
+- Registration: choose open (default for fresh guided installations), restricted (private code), or closed (no new accounts). Existing deployments without an explicit SIGNUP_MODE keep the legacy SIGNUP_ENABLED/SIGNUP_CODE behavior. Explicit mode overrides the legacy flag. Open registration allows anyone who can reach the console to create an account; restrict access or close registration for private installations.
 - Email verification/recovery: opt-in with Resend sender/key and token secret. Requiring verification is a separate switch. Existing accounts are not marked verified automatically.
 - TOTP: choose whether new enrollment is offered; choose separately whether enrollment is mandatory. Defaults are nonmandatory. Existing enrolled accounts remain protected when new enrollment is disabled. Do not remove or rotate their encryption key. If enrollment is mandatory, users must enroll before workspace access; protected accounts cannot disable TOTP while required.
 - GitHub: opt-in, existing accounts only. Configure an OAuth App at https://github.com/settings/developers with exact console callback URL /auth/github/callback. Connect from Settings using password and existing second factor. No automatic email matching or signup.

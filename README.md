@@ -4,6 +4,9 @@ Cloudflare-first monitoring and incident communication platform. Open source, MI
 
 ## Implemented
 
+The public landing page and legal information routes are available at the installation origin. StatusKit uses a consistent original mark and self-hosted Montserrat; third-party notices are in licenses/. Operators must adapt the informational legal pages to their actual hosting, configuration and applicable obligations.
+
+
 - Email/password accounts, optional verified-email policy, recovery, authenticator TOTP and explicit GitHub account linking.
 - Multiple workspaces and projects, scoped team roles, expiring sessions, API keys and rate limits.
 - Scheduled HTTP, DNS, heartbeat, TCP, WebSocket, TLS, PostgreSQL, MySQL, Redis, domain expiry, EVM, Solana and MCP checks. Probe-backed checks require a trusted external probe; non-heartbeat targets must meet the documented policy.

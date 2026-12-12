@@ -33,7 +33,7 @@ test('origin must match',()=>{assert.equal(sameOrigin(new Request(url,{headers:{
 test('asset code parses and text escapes',()=>{new vm.Script(script);assert.equal(esc('<script>"&'), '&lt;script&gt;&quot;&amp;')});
 for(const type of monitorTypes)test('draft schema '+type,()=>{const target=type==='heartbeat'?'':type==='websocket'?'wss://example.com': ['http','evm','solana','mcp'].includes(type)?'https://example.com/health':'example.com';assert.ok(draftOf({name:'Test',type,target}))});
 for(const [name,extra] of Object.entries({unknown:{type:'other'},credentials:{target:'https://user:pass@example.com'},query:{target:'https://example.com/?token=secret'},fragment:{target:'https://example.com/#x'},scheme:{target:'file:///etc/passwd'},empty:{target:''},interval:{interval_seconds:59},timeout:{timeout_ms:30001},float:{interval_seconds:60.5},heartbeat:{type:'heartbeat',target:'example.com'}}))test('reject draft '+name,()=>assert.equal(draftOf(draft({},extra)),null));
-test('missing configuration fails closed',async()=>{const {env}=fixture({AUTH_PEPPER:''});assert.equal((await get(env,'/')).status,503)});
+test('missing configuration fails closed for account routes while public landing remains visible',async()=>{const {env}=fixture({AUTH_PEPPER:''});assert.equal((await get(env,'/login')).status,503);assert.equal((await get(env,'/')).status,200)});
 test('registration gated',async()=>{const {env}=fixture({SIGNUP_CODE:undefined});assert.equal((await post(env,'/auth/register',{email:'a@x.test',password:PASSWORD,code:CODE})).status,400);assert.match(await (await get(env,'/signup')).text(),/Registration is disabled/)});
 test('login and registration enforce origin',async()=>{const {env}=fixture();assert.equal((await post(env,'/auth/register',{email:'a@x.test',password:PASSWORD,code:CODE},'',{origin:'https://evil.test'})).status,403)});
 test('signup then setup with opaque session',async()=>{const {env,db}=fixture();const c=await register(env);assert.match(c,/^__Host-sk_session=[a-f0-9]{64}$/);assert.equal((await get(env,'/overview',c)).headers.get('location'),'/setup');const s=await workspace(env,c);assert.equal((await get(env,'/overview'+qs(s),c)).status,200);const users=db.prepare('SELECT * FROM users').all(),sessions=db.prepare('SELECT * FROM sessions').all();assert.ok(!JSON.stringify(users).includes(PASSWORD));assert.equal(sessions[0].hash,await digest(c.split('=')[1]));assert.notEqual(sessions[0].hash,c.split('=')[1])});
@@ -520,7 +520,7 @@ test('PWA assets are public on console host, valid PNGs and no-cache worker',asy
   const r=await get(env,'/assets/icon-'+size+'.png');assert.equal(r.status,200);
   const data=Buffer.from(await r.arrayBuffer());assert.deepEqual([...data.subarray(0,8)],[137,80,78,71,13,10,26,10]);assert.equal(data.readUInt32BE(16),size);assert.equal(data.readUInt32BE(20),size);
   let offset=8,idat=[];while(offset<data.length){const len=data.readUInt32BE(offset),type=data.toString('ascii',offset+4,offset+8);if(type==='IDAT')idat.push(data.subarray(offset+8,offset+8+len));offset+=12+len}
-  assert.equal(inflateSync(Buffer.concat(idat)).length,(size/8+1)*size);
+  assert.equal(data[24],8);assert.equal(data[25],6);assert.equal(inflateSync(Buffer.concat(idat)).length,(size*4+1)*size);
  }
  const sw=await get(env,'/sw.js');assert.equal(sw.headers.get('cache-control'),'no-store');const js=await sw.text();new vm.Script(js);assert.ok(!js.includes('caches.open'));assert.match(js,/cache:'no-store'/);assert.match(js,/showNotification/);
  const client=await (await get(env,'/assets/push.js')).text();new vm.Script(client);
@@ -1533,4 +1533,17 @@ test('monitor preview uses exact approvals, rate limiting, CSRF and never persis
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM monitors').get().n,0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM check_results').get().n,0);
  }finally{globalThis.fetch=original}
+});
+
+
+test('public identity, legal pages and font are available without authentication',async()=>{
+ const {env}=fixture();
+ for(const [path,title] of [['/','Know what'],['/privacy','Privacy information'],['/terms','Terms of use'],['/license','MIT License'],['/security','Security'],['/cookies','Cookies and browser storage']]){
+  const r=await get(env,path);assert.equal(r.status,200);assert.ok((await r.text()).includes(title));
+ }
+ const f=await get(env,'/assets/montserrat.woff2');assert.equal(f.headers.get('content-type'),'font/woff2');assert.equal(new TextDecoder().decode(new Uint8Array(await f.arrayBuffer()).slice(0,4)),'wOF2');
+ const mark=await get(env,'/assets/brand.svg');assert.match(await mark.text(),/<svg/);
+ const mapped=fixture({CONSOLE_ORIGIN:url,STATUS_DOMAINS:JSON.stringify({'status.example.com':'public-page'})}).env;
+ assert.equal((await handle(new Request('https://status.example.com/privacy'),mapped)).status,404);
+ assert.equal((await handle(new Request('https://status.example.com/assets/montserrat.woff2'),mapped)).status,200);
 });

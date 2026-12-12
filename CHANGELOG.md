@@ -67,3 +67,5 @@
 - Replace inline expandable console forms with compact anchored, dismissible popovers; preserve existing submission, role checks, and confirmation fields.
 
 - Monitor creation: optional bounded pre-save test, immediate atomic activation or explicit draft, and list pause/resume. Preserve operator target approval and separate diagnostic results from historical monitoring.
+
+- Public identity: original StatusKit mark across console, status pages, favicon and PWA; self-hosted Montserrat; public landing and license, privacy, terms, security and cookie information pages.

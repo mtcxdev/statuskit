@@ -1,3 +1,5 @@
+import {brandSvg,fontAsset} from './brand.ts';
+import {landing,legalPage} from './public-site.ts';
 import {testMonitor,previewAllowance} from './monitor-preview.ts';
 import {statusReceipt,receiptsReady} from './status-receipts.ts';
 import {subscriberDirectory,removeSubscriber} from './subscriber-admin.ts';
@@ -36,7 +38,7 @@ import {type Env,run,stmt} from './db.ts';
 import {configured,signupEnabled,signupMode,authenticate,cookie,session,sameOrigin,random,digest} from './auth.ts';
 import {listWorkspaces,listProjects,projectScope,listMonitors,createWorkspace,createProject,createDraft,deleteDraft,draftOf,idValid,nameOf,canEdit,canManage} from './workspaces.ts';
 import {authPage,setupPage,dashboard,errorPage,css,script,heartbeatPage,historyPage,invitePage,acceptPage} from './ui.ts';
-const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin','x-frame-options':'DENY'};
+const headers={'cache-control':'no-store','content-security-policy':"default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'x-content-type-options':'nosniff','referrer-policy':'strict-origin','x-frame-options':'DENY'};
 const respond=(body:string|null,status=200,type='text/html; charset=utf-8',extra:Record<string,string>={})=>new Response(body,{status,headers:{...headers,'content-type':type,...extra}});
 const json=(body:unknown,status=200)=>respond(JSON.stringify(body),status,'application/json; charset=utf-8');
 const redirect=(path:string,extra:Record<string,string>={})=>respond(null,303,'text/plain',{'location':path,...extra});
@@ -73,8 +75,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   const root='/status/'+mapped;
   if(path==='/')path=root;
   else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences|resend-confirmation)$/.test(path))path=root+path;
-  if(path!=='/assets/status.css'&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
+  if(!['/assets/status.css','/assets/brand.svg','/assets/montserrat.woff2'].includes(path)&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
+ if(method==='GET'&&path==='/assets/brand.svg')return respond(brandSvg,200,'image/svg+xml; charset=utf-8',{'cache-control':'public, max-age=3600'});
+ if(method==='GET'&&path==='/assets/montserrat.woff2')return new Response(fontAsset(),{headers:{...headers,'content-type':'font/woff2','cache-control':'public, max-age=3600'}});
  if(method==='GET'&&path==='/manifest.webmanifest')return respond(manifest,200,'application/manifest+json; charset=utf-8');
  if(method==='GET'&&path==='/sw.js')return respond(serviceWorker,200,'text/javascript; charset=utf-8',{'service-worker-allowed':'/'});
  if(method==='GET'&&path==='/assets/push.js')return respond(pushClient,200,'text/javascript; charset=utf-8');
@@ -91,6 +95,8 @@ export async function handle(req:Request,env:Env):Promise<Response>{
    return json({ok:true});
   }catch{return json({ok:false},503)}
  }
+ if(method==='GET'&&path==='/')return respond(landing());
+ if(method==='GET'){const legal=legalPage(path);if(legal)return respond(legal);}
  if(!configured(env)||!env.DB)return error('Configure the D1 binding and AUTH_PEPPER first.',503);
  try{
   if(path==='/api/status-mail/receipts')return respond(null,await statusReceipt(req,env),'text/plain; charset=utf-8');

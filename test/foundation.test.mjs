@@ -1556,3 +1556,21 @@ test('explicit workers.dev alias redirects safe methods only to the canonical co
  assert.equal((await handle(new Request(alias+'/auth/login',{method:'POST'}),env)).status,404);
  assert.equal((await handle(new Request('https://untrusted.workers.dev/'),env)).status,404);
 });
+
+
+test('console and public pages share theme tokens and text-sized icons; public host serves only the theme asset',async()=>{
+ const {env}=fixture();
+ const home=await (await get(env,'/')).text(),login=await (await get(env,'/login')).text();
+ for(const html of [home,login,await(await get(env,'/privacy')).text()])assert.match(html,/id="theme"/);
+ const app=await(await get(env,'/assets/app.css')).text(),status=await(await get(env,'/assets/status.css')).text();
+ for(const css of [app,status]){
+  assert.match(css,/--bg:#f7f7f8;--surface:#fff/);
+  assert.match(css,/--bg:#101011;--surface:#171719/);
+  assert.match(css,/\.bi\{[^}]*width:1em;height:1em/);
+ }
+ assert.doesNotMatch(app,/\.site\{--bg:/);
+ const mapped=fixture({CONSOLE_ORIGIN:url,STATUS_DOMAINS:JSON.stringify({'status.example.com':'public-page'})}).env;
+ const script=await handle(new Request('https://status.example.com/assets/theme.js'),mapped);
+ assert.equal(script.status,200);new Function(await script.text());
+ assert.equal((await handle(new Request('https://status.example.com/assets/app.js'),mapped)).status,404);
+});

@@ -1,3 +1,4 @@
+import {themeScript} from './theme.ts';
 import {brandSvg,fontAsset} from './brand.ts';
 import {landing,legalPage} from './public-site.ts';
 import {testMonitor,previewAllowance} from './monitor-preview.ts';
@@ -83,7 +84,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   const root='/status/'+mapped;
   if(path==='/')path=root;
   else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences|resend-confirmation)$/.test(path))path=root+path;
-  if(!['/assets/status.css','/assets/brand.svg','/assets/montserrat.woff2'].includes(path)&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
+  if(!['/assets/status.css','/assets/theme.js','/assets/brand.svg','/assets/montserrat.woff2'].includes(path)&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
  if(method==='GET'&&path==='/assets/brand.svg')return respond(brandSvg,200,'image/svg+xml; charset=utf-8',{'cache-control':'public, max-age=3600'});
  if(method==='GET'&&path==='/assets/montserrat.woff2')return new Response(fontAsset(),{headers:{...headers,'content-type':'font/woff2','cache-control':'public, max-age=3600'}});
@@ -93,6 +94,7 @@ export async function handle(req:Request,env:Env):Promise<Response>{
  if(method==='GET'&&(path==='/assets/icon-192.png'||path==='/assets/icon-512.png'))return new Response(appIcon(path.includes('192')?'192':'512'),{headers:{...headers,'content-type':'image/png'}});
  if(method==='GET'&&path==='/assets/app.css')return respond(css,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/assets/app.js')return respond(script,200,'text/javascript; charset=utf-8');
+ if(method==='GET'&&path==='/assets/theme.js')return respond(themeScript,200,'text/javascript; charset=utf-8');
  if(method==='GET'&&path==='/assets/status.css')return respond(publicCss,200,'text/css; charset=utf-8');
  if(method==='GET'&&path==='/api/health')return json({ok:true,phase:'monitoring',monitoring:enabled(env)});
  if(method==='GET'&&path==='/api/ready'){

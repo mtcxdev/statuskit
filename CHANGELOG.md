@@ -71,3 +71,5 @@
 - Public identity: original StatusKit mark across console, status pages, favicon and PWA; self-hosted Montserrat; public landing and license, privacy, terms, security and cookie information pages.
 
 - Refine console sidebar: compact context popover, grouped navigation, accent active indicator, account footer and mobile navigation.
+
+- Unify public and console neutral light/dark design tokens, add public theme controls, and size UI icons at 1em without shrinking action hit areas.

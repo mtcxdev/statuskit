@@ -69,7 +69,15 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   let consoleOrigin:string;
   try{const u=new URL(env.CONSOLE_ORIGIN);if(u.protocol!=='https:'||u.origin!==env.CONSOLE_ORIGIN||u.username||u.password)throw Error();consoleOrigin=u.origin}catch{return respond('Invalid console origin configuration',503,'text/plain; charset=utf-8')}
   if(Object.hasOwn(domains,new URL(consoleOrigin).hostname.replace(/\.$/,'')))return respond('Conflicting console and status domain configuration',503,'text/plain; charset=utf-8');
-  if(!mapped&&url.origin!==consoleOrigin)return respond('Not found',404,'text/plain; charset=utf-8');
+  if(!mapped&&url.origin!==consoleOrigin){
+   // A deployment may expose its workers.dev hostname as a redirect only.
+   // Never accept credentials or cross-origin mutations on an alias.
+   const alias=env.CONSOLE_ALIAS_ORIGIN;
+   if(alias&&url.origin===alias&&(method==='GET'||method==='HEAD')){
+    try{const u=new URL(alias);if(u.protocol==='https:'&&u.origin===alias&&u.hostname.endsWith('.workers.dev')&&!Object.hasOwn(domains,u.hostname))return respond(null,308,'text/plain',{'location':consoleOrigin+url.pathname+url.search})}catch{}
+   }
+   return respond('Not found',404,'text/plain; charset=utf-8');
+  }
  }
  if(mapped){
   const root='/status/'+mapped;

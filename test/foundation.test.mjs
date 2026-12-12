@@ -1547,3 +1547,12 @@ test('public identity, legal pages and font are available without authentication
  assert.equal((await handle(new Request('https://status.example.com/privacy'),mapped)).status,404);
  assert.equal((await handle(new Request('https://status.example.com/assets/montserrat.woff2'),mapped)).status,200);
 });
+
+test('explicit workers.dev alias redirects safe methods only to the canonical console',async()=>{
+ const alias='https://statuskit.mtcx999.workers.dev',canonical='https://statuskit.example.com';
+ const {env}=fixture({CONSOLE_ORIGIN:canonical,CONSOLE_ALIAS_ORIGIN:alias});
+ const r=await handle(new Request(alias+'/login?next=%2Foverview'),env);
+ assert.equal(r.status,308);assert.equal(r.headers.get('location'),canonical+'/login?next=%2Foverview');
+ assert.equal((await handle(new Request(alias+'/auth/login',{method:'POST'}),env)).status,404);
+ assert.equal((await handle(new Request('https://untrusted.workers.dev/'),env)).status,404);
+});

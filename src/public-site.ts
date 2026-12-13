@@ -4,7 +4,7 @@ import {icon,type IconName} from './icons.ts';
 import {mitLicense} from './legal-copy.ts';
 const repo='https://github.com/mtcxdev/statuskit';
 const e=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-const legalNav='<a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/license">License</a><a href="/security">Security</a><a href="/cookies">Cookies</a>';
+const legalNav='<a href="https://github.com/sponsors/mtcxdev" rel="noopener noreferrer">Sponsor (optional)</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/license">License</a><a href="/security">Security</a><a href="/cookies">Cookies</a>';
 export const authLegal='<nav class="auth-legal" aria-label="Legal information">'+legalNav+'</nav>';
 const nav='<header class="site-header"><div class="site-container site-nav">'+brand()+'<nav aria-label="Main navigation"><a href="/#features">Features</a><a href="/#deploy">Self-host</a><a href="'+repo+'">'+icon('github')+' GitHub</a></nav><div class="site-actions">'+themeControl+'<a class="button" href="/login">Sign in</a><a class="button primary" href="/signup">Get started '+icon('arrow-right')+'</a></div></div></header>';
 const footer='<footer class="site-footer"><div class="site-container"><div class="footer-top"><div>'+brand()+'<p>Independent monitoring infrastructure.</p></div><div class="footer-links">'+legalNav+'<a href="'+repo+'">Source code</a></div></div><div class="footer-bottom"><span>© 2026 mtcx · MIT licensed software</span><span>Built for Cloudflare. Not affiliated with Cloudflare.</span></div></div></footer>';

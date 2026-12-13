@@ -1,6 +1,25 @@
 # StatusKit
 
-Cloudflare-first monitoring and incident communication platform. Open source, MIT licensed. The current self-hosted preview candidate includes 13 monitoring types, incidents, notification channels, status pages and developer APIs. Monitoring and alert processing are disabled by default. Live Cloudflare staging and provider validation are still required before a production release.
+Cloudflare-first monitoring and incident communication platform, MIT licensed. Includes 13 monitor types, incidents, notifications, public status pages and developer APIs. The initial self-hosted implementation is on main; real provider, security and capacity validation remain release gates. Monitoring and alerts are disabled by default.
+
+## Architecture
+
+Browser / REST / MCP clients → TypeScript Cloudflare Worker → D1 (accounts, projects, monitor configuration, observations, incidents, notification queues and public pages). A single minute cron dispatches bounded monitoring, incidents, SLO evaluation, communications and maintenance. Optional trusted external probes execute protocols unavailable directly in Workers. The Worker serves the console, public website and status pages; assets and fonts are self-hosted. No separate application server is required.
+
+Core modules: `src/worker.ts` routes requests; `src/checks.ts` and adapters run checks; `src/scheduler.ts` dispatches jobs; `src/status.ts` and status communications publish service health. D1 migrations evolve the schema. See [advanced monitoring](docs/advanced.md), [API](docs/api.md), [MCP](docs/mcp.md) and [setup](docs/setup.md).
+
+## Quick start
+
+```sh
+git clone https://github.com/mtcxdev/statuskit.git
+cd statuskit
+npm ci
+npm run setup
+npm run preflight
+npm run deploy
+```
+
+Use the interactive deployment setup to select registration policy, configure independent secrets and D1, and enable only approved monitoring endpoints. Sign in, create a workspace/project, test an endpoint, then create and activate the monitor or save a draft. Create a public status page, select components and publish it. Configure optional notification providers separately.
 
 ## Implemented
 
@@ -19,7 +38,7 @@ Measured success is based on observed checks, not time-based uptime. This is not
 
 ## Local setup
 
-Node 24 and npm required. Clone this repository and check out the foundation branch while under review.
+Node 24 and npm required. Clone this repository and use main.
 
 ```sh
 npm ci
@@ -41,7 +60,7 @@ npm test
 npm run typecheck
 ```
 
-Open the localhost URL printed by Wrangler. Register using the code, create a workspace, add projects and monitor drafts. Localhost or HTTPS is required for the secure session cookie.
+Open the localhost URL printed by Wrangler. Register according to SIGNUP_MODE, create a workspace and project, then test and activate a monitor or save a draft. Localhost or HTTPS is required for the secure session cookie.
 
 ## Cloudflare deployment
 
@@ -63,6 +82,9 @@ Only exact operator-approved HTTPS targets can be fetched (including configured 
 See [roadmap](docs/roadmap.md). StatusKit is inspired by OpenUptime's documented capabilities. This checkpoint is independently written; it does not copy OpenUptime's implementation or deployment configuration. If future code is reused, retain all relevant MIT notices and attribution.
 
 ## Verification
+
+The current implementation has passed hosted CI (423 tests at the shared-theme checkpoint). Production Workers and readiness were verified; live monitor workload, provider delivery and independent security review remain outstanding. The checkpoint records below are historical and describe the state when each feature was introduced, not current feature or deployment status.
+
 
 [Hosted CI run 48759520233](https://github.com/mtcxdev/statuskit/actions/runs/48759520233) passed all 317 source-level tests, strict TypeScript checking, locked install and npm audit (zero reported vulnerabilities), Worker bundling, 13 local D1 migrations, actual local Wrangler HTTP/cron smoke and a temporary Chromium audit at f2979f5. No live notifications were sent. Production bindings, comprehensive browser/device coverage, load and independent security review, actual provider delivery and deployment remain unverified.
 
@@ -319,3 +341,7 @@ A permanent bounce, provider suppression or complaint suppresses that subscripti
 Create monitor schedules the first normal observation atomically; Save as draft makes no network request. Test endpoint runs a separate one-off diagnostic before saving, subject to the same deployment enablement and exact target/probe approvals, with six attempts per user and thirty per installation per minute. Anonymous HTTP GET previews report status code, time to response headers and at most 1024 bytes of plain text or JSON; redirects are not followed, and no credentials, response headers or cookies are forwarded. Other supported adapters report their normal sanitized result code and latency. Heartbeat monitors require activation to issue a token. Tests do not write monitor/check history or trigger notifications. Only approve endpoints whose anonymous responses may be disclosed to installation members. The first scheduled check establishes historical metrics independently.
 
 Optional deployment variable `CONSOLE_ALIAS_ORIGIN`: an exact HTTPS workers.dev origin can redirect GET/HEAD to the canonical console. Mutating requests and other hosts remain rejected.
+
+## Support development
+
+StatusKit is MIT licensed, with no built-in paid tiers or feature gates. [Sponsor mtcxdev on GitHub](https://github.com/sponsors/mtcxdev) if you would like to support ongoing maintenance. Donations are optional and never required to use the console, APIs or self-hosted deployments.

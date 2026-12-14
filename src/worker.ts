@@ -1,5 +1,6 @@
 import {themeScript} from './theme.ts';
 import {brandSvg,fontAsset} from './brand.ts';
+import {designFontAsset} from './design-font.ts';
 import {landing,legalPage} from './public-site.ts';
 import {testMonitor,previewAllowance} from './monitor-preview.ts';
 import {statusReceipt,receiptsReady} from './status-receipts.ts';
@@ -84,9 +85,10 @@ export async function handle(req:Request,env:Env):Promise<Response>{
   const root='/status/'+mapped;
   if(path==='/')path=root;
   else if(/^\/(status\.json|rss\.xml|atom\.xml|badge\.svg|maintenance\.ics|subscribe|confirm|unsubscribe|preferences|recover-preferences|resend-confirmation)$/.test(path))path=root+path;
-  if(!['/assets/status.css','/assets/theme.js','/assets/brand.svg','/assets/montserrat.woff2'].includes(path)&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
+  if(!['/assets/status.css','/assets/theme.js','/assets/brand.svg','/assets/montserrat.woff2','/assets/roboto-condensed.woff2'].includes(path)&&path!==root&&!path.startsWith(root+'/'))return respond('Not found',404,'text/plain; charset=utf-8');
  }
  if(method==='GET'&&path==='/assets/brand.svg')return respond(brandSvg,200,'image/svg+xml; charset=utf-8',{'cache-control':'public, max-age=3600'});
+ if(method==='GET'&&path==='/assets/roboto-condensed.woff2')return new Response(designFontAsset(),{headers:{...headers,'content-type':'font/woff2','cache-control':'public, max-age=86400'}});
  if(method==='GET'&&path==='/assets/montserrat.woff2')return new Response(fontAsset(),{headers:{...headers,'content-type':'font/woff2','cache-control':'public, max-age=3600'}});
  if(method==='GET'&&path==='/manifest.webmanifest')return respond(manifest,200,'application/manifest+json; charset=utf-8');
  if(method==='GET'&&path==='/sw.js')return respond(serviceWorker,200,'text/javascript; charset=utf-8',{'service-worker-allowed':'/'});

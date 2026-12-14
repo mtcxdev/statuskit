@@ -1565,8 +1565,8 @@ test('console and public pages share theme tokens and text-sized icons; public h
  for(const html of [home,login,await(await get(env,'/privacy')).text()])assert.match(html,/id="theme"/);
  const app=await(await get(env,'/assets/app.css')).text(),status=await(await get(env,'/assets/status.css')).text();
  for(const css of [app,status]){
-  assert.match(css,/--bg:#f7f7f8;--surface:#fff/);
-  assert.match(css,/--bg:#101011;--surface:#171719/);
+  assert.match(css,/--bg:#fafafa;--surface:#ffffff/);
+  assert.match(css,/--bg:#080808;--surface:#141414/);
   assert.match(css,/\.bi\{[^}]*width:1em;height:1em/);
  }
  assert.doesNotMatch(app,/\.site\{--bg:/);

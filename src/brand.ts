@@ -1,5 +1,5 @@
-// StatusKit brand assets. Original vector mark; Montserrat under SIL OFL 1.1.
-export const brandSvg="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#102b24\"/><path d=\"M14 29 26 17h24v8H29l-4 4 8 8H22z\" fill=\"#8bf5bd\"/><path d=\"m50 35-12 12H14v-8h21l4-4-8-8h11z\" fill=\"#f3fff7\"/></svg>";
+// StatusKit brand assets. Original vector mark; legacy Montserrat under SIL OFL 1.1.
+export const brandSvg="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#173e60\"/><path d=\"M14 29 26 17h24v8H29l-4 4 8 8H22z\" fill=\"#7dd3fc\"/><path d=\"m50 35-12 12H14v-8h21l4-4-8-8h11z\" fill=\"#f5f8ff\"/></svg>";
 export const brandMark='<img class="brand-mark" src="/assets/brand.svg" width="32" height="32" alt="">';
 export const brand=(href='/')=>'<a class="brand" href="'+href+'">'+brandMark+'<span>statuskit<span class="brand-dot">.</span></span></a>';
 export const fontCss="@font-face{font-family:'Roboto Condensed Variable';src:url(\"/assets/roboto-condensed.woff2\") format(\"woff2\");font-style:normal;font-weight:100 900;font-display:swap}";

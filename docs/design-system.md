@@ -1,0 +1,3 @@
+# Shared web design system
+
+Reference: Git Insights (mtcxdev/git-insights, `web/src/styles.css`). Roboto Condensed Variable is served locally from the Worker. Light #fafafa/#ffffff, dark #080808/#141414, blue action accent #087cae/#7dd3fc, subtle neutral borders, 16px cards, 10px fields, rounded action controls, visible keyboard focus, reduced motion, 16px mobile inputs. Retain semantic green/red/amber monitoring statuses and user-selected public page accents. Existing server-rendered routes, forms, popovers, checks and security policy are unchanged. Bootstrap icons remain vendored and normalized to text size; no CDN. The legacy font route remains available for existing installations.

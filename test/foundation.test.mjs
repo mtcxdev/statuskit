@@ -1541,11 +1541,12 @@ test('public identity, legal pages and font are available without authentication
  for(const [path,title] of [['/','Know what'],['/privacy','Privacy information'],['/terms','Terms of use'],['/license','MIT License'],['/security','Security'],['/cookies','Cookies and browser storage']]){
   const r=await get(env,path);assert.equal(r.status,200);assert.ok((await r.text()).includes(title));
  }
+ const font=await get(env,'/assets/roboto-condensed.woff2');assert.equal(font.headers.get('content-type'),'font/woff2');assert.equal(new TextDecoder().decode(new Uint8Array(await font.arrayBuffer()).slice(0,4)),'wOF2');
  const f=await get(env,'/assets/montserrat.woff2');assert.equal(f.headers.get('content-type'),'font/woff2');assert.equal(new TextDecoder().decode(new Uint8Array(await f.arrayBuffer()).slice(0,4)),'wOF2');
  const mark=await get(env,'/assets/brand.svg');assert.match(await mark.text(),/<svg/);
  const mapped=fixture({CONSOLE_ORIGIN:url,STATUS_DOMAINS:JSON.stringify({'status.example.com':'public-page'})}).env;
  assert.equal((await handle(new Request('https://status.example.com/privacy'),mapped)).status,404);
- assert.equal((await handle(new Request('https://status.example.com/assets/montserrat.woff2'),mapped)).status,200);
+ assert.equal((await handle(new Request('https://status.example.com/assets/montserrat.woff2'),mapped)).status,200);assert.equal((await handle(new Request('https://status.example.com/assets/roboto-condensed.woff2'),mapped)).status,200);
 });
 
 test('explicit workers.dev alias redirects safe methods only to the canonical console',async()=>{
